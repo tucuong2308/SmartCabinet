@@ -42,9 +42,10 @@ HEADER_HEIGHT = 58
 FOOTER_HEIGHT = 22
 OVERLAY_TIMEOUT_MS = 60000     # cửa sổ Settings / View All tự đóng sau 60 s (kiosk)
 # Cột bảng "Current Borrowing List": (tên, rộng px, căn lề)
-LIST_COLUMNS = (("#", 14, "center"), ("Device", 62, "w"), ("Employee", 62, "w"), ("Dept", 30, "w"),
-                ("Borrow Time", 64, "w"), ("Due Time", 64, "w"), ("Status", 58, "w"))
-TIME_COLUMNS = ("Borrow Time", "Due Time")
+# Bảng chỉ để mọi người biết AI đang mượn GÌ (không có cột Status) -> dành chỗ cho tên người mượn
+LIST_COLUMNS = (("#", 14, "center"), ("Device", 70, "w"), ("Employee", 116, "w"), ("Dept", 32, "w"),
+                ("Borrowed", 64, "w"), ("Due Time", 64, "w"))
+TIME_COLUMNS = ("Borrowed", "Due Time")
 # Trường hạn trả có thể có trong bản ghi mượn (server mới)
 DUE_FIELDS = ("LENDING_dueDate", "LENDING_DueDate", "DueDate", "Due_Date", "dueDate", "ReturnDueDate",
               "Plan_Return_Date")
@@ -1556,7 +1557,7 @@ class SmartCabinetApp:
         self._list_body = tk.Frame(self._table_frame, bg=CARD_BG)
         self._list_body.pack(fill=tk.BOTH, expand=True)
 
-    def _table_row(self, parent, values, bg, font, fg, height=24, status=None):
+    def _table_row(self, parent, values, bg, font, fg, height=24):
         """1 dòng bảng: mỗi cột là 1 khung cố định chiều rộng -> các dòng luôn thẳng cột."""
         row = tk.Frame(parent, bg=bg)
         row.pack(fill=tk.X)
@@ -1564,21 +1565,12 @@ class SmartCabinetApp:
             cell = tk.Frame(row, bg=bg, width=width, height=height)
             cell.pack(side=tk.LEFT)
             cell.pack_propagate(False)
-            if name == "Status" and status is not None:
-                overdue = status
-                cv = tk.Canvas(cell, width=14, height=14, bg=bg, highlightthickness=0)
-                cv.pack(side=tk.LEFT, padx=(0, 2))
-                if overdue:
-                    cv.create_polygon(7, 1, 13, 12, 1, 12, fill=STATUS_BAD, outline=STATUS_BAD)
-                    cv.create_line(7, 5, 7, 9, fill=WHITE)
-                else:
-                    cv.create_oval(2, 2, 12, 12, fill=STATUS_OK, outline=STATUS_OK)
-                tk.Label(cell, text=value, font=self._table_small_font, bg=bg,
-                         fg=OVERDUE_ROW_FG if overdue else TEXT_MAIN).pack(side=tk.LEFT)
-            else:
-                f = self._table_small_font if name in TIME_COLUMNS or font is self._table_head_font else font
-                text = self._fit_text(value, f, width - 3)
-                tk.Label(cell, text=text, font=f, bg=bg, fg=fg, anchor=anchor, padx=0).pack(fill=tk.BOTH, expand=True)
+            f = self._table_small_font if name in TIME_COLUMNS or font is self._table_head_font else font
+            if name == "Employee" and font is not self._table_head_font \
+                    and f.measure(str(value)) > width - 3:
+                value = _short_name(value)   # tên quá dài -> 'Nguyễn T. A'
+            text = self._fit_text(value, f, width - 3)
+            tk.Label(cell, text=text, font=f, bg=bg, fg=fg, anchor=anchor, padx=0).pack(fill=tk.BOTH, expand=True)
         return row
 
     def update_borrowing_list(self):
@@ -1601,10 +1593,9 @@ class SmartCabinetApp:
         font = self._table_font
         for idx, r in enumerate(rows[:BORROW_LIST_ROWS], start=1):
             bg = OVERDUE_ROW_BG if r["overdue"] else CARD_BG
-            values = (idx, r["device"], _short_name(r["employee"]), r["dept"],
-                      r["borrow_text"], r["due_text"], "Overdue" if r["overdue"] else "On time")
+            values = (idx, r["device"], r["employee"], r["dept"], r["borrow_text"], r["due_text"])
             row = self._table_row(self._list_body, values, bg=bg, font=font,
-                                  fg=OVERDUE_ROW_FG if r["overdue"] else TEXT_MAIN, status=r["overdue"])
+                                  fg=OVERDUE_ROW_FG if r["overdue"] else TEXT_MAIN)
             if not r["overdue"]:
                 tk.Frame(self._list_body, bg=DIVIDER, height=1).pack(fill=tk.X, after=row)
         if len(rows) > BORROW_LIST_ROWS:
@@ -1655,13 +1646,13 @@ class SmartCabinetApp:
         tree.configure(yscrollcommand=scroll.set)
         for name, width, anchor in LIST_COLUMNS:
             tree.heading(name, text=name)
-            tree.column(name, width=220 if name == "Device" else int(width * 2), anchor="center" if anchor == "center" else "w")
+            tree.column(name, width={"#": 40, "Device": 220, "Employee": 260, "Dept": 80}.get(name, 130),
+                        anchor="center" if anchor == "center" else "w")
         tree.tag_configure("overdue", background=OVERDUE_ROW_BG, foreground=OVERDUE_ROW_FG)
         for idx, r in enumerate(self._lending_rows(), start=1):
             tree.insert("", tk.END, tags=("overdue",) if r["overdue"] else (), values=(
                 idx, r["device"] if r["device"] == r["control_no"] else f"{r['device']} ({r['control_no']})",
-                r["employee"], r["dept"], r["borrow_text"], r["due_text"],
-                "⚠ Overdue" if r["overdue"] else "● On time"))
+                r["employee"], r["dept"], r["borrow_text"], r["due_text"]))
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
