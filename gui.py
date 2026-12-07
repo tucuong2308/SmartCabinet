@@ -25,14 +25,14 @@ CELL_PLACED = "placed"          # trong phiên: thiết bị "borrowed" đã đ�
 CELL_ANOMALY = "anomaly"        # ngoài phiên: cảm biến lệch với DB
 CELL_PROCESSING = "processing"  # đang gửi giao dịch lên server
 
-# state -> màu (nền, viền, chữ/icon, chấm), dòng trạng thái, nhấp nháy, chú thích. Màu/logic giữ như cũ.
+# state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
 CELL_STYLES = {
-    CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "sub": "✓ Available", "blink": False, "legend": "Available"},
-    CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "sub": "● ĐANG MƯỢN", "blink": False, "legend": "Đang mượn"},
-    CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "sub": "▲ QUÉT MƯỢN", "blink": True, "legend": "Đã lấy - quét"},
-    CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "sub": "▼ QUÉT TRẢ", "blink": True, "legend": "Đã đặt - quét"},
-    CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "sub": "⚠ NG", "blink": False, "legend": "NG"},
-    CELL_PROCESSING: {"colors": CELL_PROCESSING_COLORS, "sub": "↻ Processing", "blink": False, "legend": "Processing"},
+    CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "blink": False, "legend": "Available"},
+    CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Đang mượn"},
+    CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "blink": True, "legend": "Đã lấy - quét"},
+    CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "blink": True, "legend": "Đã đặt - quét"},
+    CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "blink": False, "legend": "NG"},
+    CELL_PROCESSING: {"colors": CELL_PROCESSING_COLORS, "blink": False, "legend": "Processing"},
 }
 LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_ANOMALY, CELL_PROCESSING)
 
@@ -1143,13 +1143,8 @@ class SmartCabinetApp:
     def _paint_card(self, card):
         item = card["data"]
         state = self._cell_state(item)
-        status_text = CELL_STYLES[state]["sub"]
-        if state == CELL_BORROWED:
-            requester = str((item.get("raw_data") or {}).get("LENDING_Requester") or "").strip()
-            if requester:
-                status_text = f"● {requester}"
-        # Dòng phụ giữ như cũ: cảm biến + trạng thái (VD "S1 ■ ✓ Available")
-        sub = f"{self._sensor_text(item.get('sensor', ''))} {status_text}"
+        # Không ghi chữ trạng thái (Available / NG ...) - chỉ dùng màu ô. Dòng phụ chỉ còn cảm biến (VD "S1 ■")
+        sub = self._sensor_text(item.get("sensor", ""))
         sig = (state, sub, item.get("name"))
         if card.get("sig") != sig:   # chỉ vẽ lại khi thật sự đổi -> không giật màn hình
             card["sig"] = sig
