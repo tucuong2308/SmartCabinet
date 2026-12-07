@@ -240,7 +240,7 @@ class SmartCabinetApp:
         self.left_panel = tk.Frame(self.middle_frame, bg=BG_COLOR)
         self.left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
 
-        self.right_panel = tk.Frame(self.middle_frame, bg=WHITE, width=470)
+        self.right_panel = tk.Frame(self.middle_frame, bg=WHITE, width=420)
         self.right_panel.pack(side=tk.RIGHT, fill=tk.Y)
         self.right_panel.pack_propagate(False)
         self.create_borrowing_list()   # dựng 1 lần, sau đó chỉ cập nhật dữ liệu
@@ -1025,7 +1025,7 @@ class SmartCabinetApp:
     def _sensor_text(self, sensor):
         """Góc trên ô: tên cảm biến + giá trị đã lọc. ■ có thiết bị, □ trống, ? chưa có tín hiệu."""
         if not sensor:
-            return "không cảm biến"
+            return "–"
         value = self.sensor_state.get(sensor)
         mark = "?" if value is None else ("■" if value == 1 else "□")
         return f"{sensor} {mark}"
@@ -1046,9 +1046,8 @@ class SmartCabinetApp:
             card["blink"] = blink
             card["border"] = border
             card["frame"].config(bg=bg)
-            card["lbl_sensor"].config(bg=bg, fg=fg, text=sensor_text)
             card["label"].config(bg=bg, fg=fg)
-            card["sub_label"].config(bg=bg, fg=fg, text=status_text)
+            card["sub_label"].config(bg=bg, fg=fg, text=f"{sensor_text} {status_text}")
         self._apply_border(card)
 
     def _apply_border(self, card):
@@ -1134,14 +1133,17 @@ class SmartCabinetApp:
         self.update_summary()
 
     def _build_grid(self, layers):
+        """Mỗi tầng 1 khối: tên tầng bên trái, lưới GRID_COLUMNS cột bên phải (8 ô -> 2 hàng x 4)."""
         cols = max(1, GRID_COLUMNS)
         for layer_name, items in layers:
             layer_frame = tk.Frame(self.left_panel, bg=WHITE)
-            layer_frame.pack(fill=tk.X, pady=(0, 6))
-            tk.Label(layer_frame, text=layer_name, font=FONT_BOLD, fg=PRIMARY_BLUE, bg=WHITE).pack(anchor="w", padx=8, pady=2)
+            layer_frame.pack(fill=tk.X, pady=(0, 4))
+            # Tên tầng đặt dọc bên trái để tiết kiệm chiều cao ("LAYER 1" -> "LAYER\n1")
+            tk.Label(layer_frame, text=layer_name.replace(" ", "\n", 1), font=FONT_BOLD, fg=PRIMARY_BLUE,
+                     bg=WHITE, width=6, justify="center").pack(side=tk.LEFT, fill=tk.Y, padx=(4, 0))
 
             grid_f = tk.Frame(layer_frame, bg=WHITE)
-            grid_f.pack(fill=tk.X, padx=8, pady=(0, 6))
+            grid_f.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6), pady=3)
             for c in range(cols):
                 grid_f.columnconfigure(c, weight=1, uniform="cell")
 
@@ -1151,14 +1153,13 @@ class SmartCabinetApp:
                 box = tk.Frame(grid_f, height=CELL_HEIGHT, highlightthickness=3, bd=0)
                 box.grid(row=r, column=c, padx=2, pady=2, sticky="nsew")
                 box.pack_propagate(False)
-                lbl_sensor = tk.Label(box, text="", font=(FONT_FAMILY, 7), anchor="w")
-                lbl_sensor.pack(fill=tk.X, padx=4, pady=(1, 0))
+                # Dòng 1: mã thiết bị. Dòng 2: cảm biến + trạng thái (VD "S1 ■  ✓ Available")
                 lbl = tk.Label(box, text=item.get("name", "N/A"), font=(FONT_FAMILY, 9, "bold"))
-                lbl.pack(fill=tk.X)
+                lbl.pack(fill=tk.X, pady=(1, 0))
                 sub_lbl = tk.Label(box, text="", font=(FONT_FAMILY, 7, "bold"))
-                sub_lbl.pack(fill=tk.X, pady=(0, 1))
+                sub_lbl.pack(fill=tk.X)
 
-                card = {"frame": box, "lbl_sensor": lbl_sensor, "label": lbl, "sub_label": sub_lbl, "data": item}
+                card = {"frame": box, "label": lbl, "sub_label": sub_lbl, "data": item}
                 self._card_list.append(card)
         self._index_cards()
 
@@ -1169,7 +1170,7 @@ class SmartCabinetApp:
         self.lbl_lending_title.pack(anchor="w", padx=10, pady=(10, 4))
 
         self.lbl_lending_warning = tk.Label(self.right_panel, text="", font=(FONT_FAMILY, 9, "bold"),
-                                            bg=WHITE, fg=NOTICE_TITLE_FG, wraplength=440, justify="left")
+                                            bg=WHITE, fg=NOTICE_TITLE_FG, wraplength=390, justify="left")
 
         self._tree_frame = tk.Frame(self.right_panel, bg=WHITE)
         self._tree_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
@@ -1180,11 +1181,11 @@ class SmartCabinetApp:
         self.tree.configure(yscrollcommand=scroll.set)
 
         for col, text, width, anchor in (
-            ("#", "#", 35, "center"),
-            ("Employee", "Employee", 90, "w"),
-            ("Dept", "Dept", 105, "w"),
-            ("Device", "Device", 90, "center"),
-            ("Borrow Time", "Time", 95, "w"),
+            ("#", "#", 30, "center"),
+            ("Employee", "Employee", 85, "w"),
+            ("Dept", "Dept", 95, "w"),
+            ("Device", "Device", 85, "center"),
+            ("Borrow Time", "Time", 90, "w"),
         ):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor=anchor)

@@ -76,7 +76,7 @@ PLACED_BG, PLACED_FG, PLACED_BORDER = "#ea580c", "#ffffff", "#7c2d12"           
 ANOMALY_BG, ANOMALY_FG, ANOMALY_BORDER = "#fde047", "#713f12", "#ca8a04"        # Lệch DB khi chưa mở phiên
 PROCESSING_BG, PROCESSING_FG, PROCESSING_BORDER = "#7c3aed", "#ffffff", "#4c1d95"  # Đang gửi giao dịch
 BLINK_ALT_BORDER = "#ffffff"  # Viền nhấp nháy của ô đang chờ quét
-CELL_HEIGHT = 58              # Chiều cao cố định mỗi ô (px) -> đổi chữ không làm lưới nhảy
+CELL_HEIGHT = 38              # Chiều cao cố định mỗi ô (px). 4 tầng x 2 hàng phải vừa màn 600px
 
 # --- CHỐNG NHIỄU ---
 SENSOR_DEBOUNCE_MS = 400      # Cảm biến phải giữ nguyên giá trị bao lâu mới được tính (lọc nảy tiếp điểm)
@@ -108,4 +108,4 @@ FONT_NOTICE_TITLE = (FONT_FAMILY, 11, "bold")
 FONT_NOTICE_TEXT = (FONT_FAMILY, 10, "bold")
 
 # --- BỐ CỤC LƯỚI THIẾT BỊ ---
-GRID_COLUMNS = 5              # Số ô mỗi hàng (10 cột không vừa màn 1024px khi có danh sách mượn bên phải)
+GRID_COLUMNS = 4              # Số ô mỗi hàng -> mỗi tầng 8 ô = 2 hàng x 4 (4 trên, 4 dưới)
