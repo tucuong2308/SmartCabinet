@@ -68,4 +68,8 @@ Kết quả cuối của một **Phiên** hoặc một thao tác: OK là đúng 
 
 **Sự cố**:
 Bản ghi một NG cụ thể (ai, **Tủ** nào, **Thiết bị**/**Ô** nào, loại sai lệch, lúc nào), lưu lại để thông báo và xử lý sau.
+
+**Kiểu lỗi**:
+Loại của một **Sự cố**, lấy từ một danh sách cố định (ví dụ: không đóng cửa, lấy không quẹt, trả sai người).
+_Avoid_: Mã lỗi, loại cảnh báo
 _Avoid_: Lỗi, cảnh báo, incident
