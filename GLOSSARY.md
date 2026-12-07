@@ -61,6 +61,10 @@ Lấy **Thiết bị** ra khỏi **Ô** rồi **Quẹt thiết bị**.
 **Trả**:
 **Quẹt thiết bị** rồi đặt nó vào đúng **Ô** của nó.
 
+**Khoản mượn**:
+Một lần một **Người mượn** giữ một **Thiết bị**, từ lúc **Mượn** đến lúc **Trả**; **Khoản mượn** đang mở là khoản chưa được **Trả**.
+_Avoid_: Loan, lượt mượn
+
 ## Kết quả
 
 **OK / NG**:
