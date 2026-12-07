@@ -280,3 +280,63 @@ def draw_stat_icon(c, kind, cx, cy, s, col, bg):
         c.create_line(cx, cy - s * 0.12, cx, cy + s * 0.14, fill=bg, width=lw * 1.1)
         d = s * 0.05
         c.create_oval(cx - d, cy + s * 0.22 - d, cx + d, cy + s * 0.22 + d, fill=bg, outline=bg)
+
+
+def draw_door(c, cx, cy, s, col, is_open, tags=None):
+    """Cửa tủ: đóng = cánh cửa đặc + tay nắm; mở = khung cửa + cánh hé (hình thang)."""
+    lw = max(1.5, s * 0.08)
+    x1, y1, x2, y2 = cx - s * 0.3, cy - s * 0.44, cx + s * 0.3, cy + s * 0.44
+    if not is_open:
+        c.create_rectangle(x1, y1, x2, y2, fill=col, outline=col, tags=tags)
+        d = s * 0.06
+        c.create_oval(x2 - s * 0.17 - d, cy - d, x2 - s * 0.17 + d, cy + d, fill="", outline="#0b2a5e",
+                      width=max(1, s * 0.05), tags=tags)
+        return
+    c.create_rectangle(x1, y1, x2, y2, outline=col, width=lw, tags=tags)
+    # cánh cửa xoay quanh bản lề trái, hé ra ngoài
+    c.create_polygon(x1, y1, x1 + s * 0.42, y1 + s * 0.12, x1 + s * 0.42, y2 + s * 0.06, x1, y2,
+                     fill=col, outline=col, tags=tags)
+
+
+def draw_symbol(c, kind, cx, cy, s, col, bg):
+    """Biểu tượng cho thông báo (thay emoji): ok / warn / alarm / error / door / lock / unlock / wait / shield."""
+    lw = max(1.5, s * 0.09)
+    if kind == "ok":
+        draw_stat_icon(c, "available", cx, cy, s, col, bg)
+    elif kind in ("warn", "alarm"):
+        draw_stat_icon(c, "overdue", cx, cy, s, col, bg)
+    elif kind == "error":
+        r = s * 0.42
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=col, outline=col)
+        k = s * 0.17
+        c.create_line(cx - k, cy - k, cx + k, cy + k, fill=bg, width=lw * 1.2, capstyle="round")
+        c.create_line(cx - k, cy + k, cx + k, cy - k, fill=bg, width=lw * 1.2, capstyle="round")
+    elif kind == "door":
+        draw_door(c, cx, cy, s, col, True)
+    elif kind in ("lock", "unlock"):
+        rrect(c, cx - s * 0.32, cy - s * 0.04, cx + s * 0.32, cy + s * 0.44, s * 0.07, fill=col, outline=col)
+        r = s * 0.2
+        sx = cx + (s * 0.2 if kind == "unlock" else 0)
+        sy = cy - s * 0.04 - (s * 0.1 if kind == "unlock" else 0)
+        c.create_arc(sx - r, sy - r * 1.6, sx + r, sy + r * 1.2, start=0, extent=180, style="arc",
+                     outline=col, width=lw)
+        c.create_line(sx - r, sy - r * 0.2, sx - r, sy + s * 0.06, fill=col, width=lw)
+        c.create_line(sx + r, sy - r * 0.2, sx + r, sy + s * 0.06, fill=col, width=lw)
+        d = s * 0.06
+        c.create_oval(cx - d, cy + s * 0.16 - d, cx + d, cy + s * 0.16 + d, fill=bg, outline=bg)
+    elif kind == "wait":
+        c.create_line(cx - s * 0.3, cy - s * 0.42, cx + s * 0.3, cy - s * 0.42, fill=col, width=lw)
+        c.create_line(cx - s * 0.3, cy + s * 0.42, cx + s * 0.3, cy + s * 0.42, fill=col, width=lw)
+        c.create_polygon(cx - s * 0.24, cy - s * 0.38, cx + s * 0.24, cy - s * 0.38, cx, cy,
+                         cx + s * 0.24, cy + s * 0.38, cx - s * 0.24, cy + s * 0.38, cx, cy,
+                         fill="", outline=col, width=lw * 0.8)
+        c.create_polygon(cx - s * 0.14, cy + s * 0.36, cx + s * 0.14, cy + s * 0.36, cx, cy + s * 0.16,
+                         fill=col, outline=col)
+    elif kind == "shield":
+        c.create_polygon(cx, cy - s * 0.44, cx + s * 0.36, cy - s * 0.3, cx + s * 0.32, cy + s * 0.1,
+                         cx, cy + s * 0.44, cx - s * 0.32, cy + s * 0.1, cx - s * 0.36, cy - s * 0.3,
+                         fill=col, outline=col, smooth=False)
+        c.create_line(cx - s * 0.14, cy, cx - s * 0.03, cy + s * 0.12, cx + s * 0.16, cy - s * 0.1,
+                      fill=bg, width=lw)
+    else:
+        draw_megaphone(c, cx, cy, s, col)

@@ -1,4 +1,5 @@
 import queue
+import re
 import threading
 import time
 import traceback
@@ -117,6 +118,25 @@ def _short_name(name):
     return str(name)
 
 
+# Emoji đầu thông báo -> icon vẽ sẵn + tiêu đề (font DejaVu trên Pi không có emoji màu)
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+[ \t]*")
+_SYMBOLS = (("✅", "ok", "THÀNH CÔNG"), ("❌", "error", "LỖI"), ("🚨", "alarm", "CẢNH BÁO"),
+            ("⚠", "warn", "CẢNH BÁO"), ("🚪", "door", "CỬA TỦ"), ("🔓", "unlock", "MỞ KHÓA"),
+            ("🔒", "lock", "ĐÃ KHÓA"), ("⏳", "wait", "ĐANG XỬ LÝ"), ("🛡", "shield", "ADMIN"))
+
+
+def _split_symbol(message):
+    """'🚨 Cửa tủ MỞ...' -> ('alarm', 'CẢNH BÁO', 'Cửa tủ MỞ...'). Xóa mọi emoji còn lại trong nội dung."""
+    head = message.lstrip()
+    kind, title = None, "NOTICE"
+    for emoji, k, t in _SYMBOLS:
+        if head.startswith(emoji):
+            kind, title = k, t
+            break
+    text = "\n".join(_EMOJI_RE.sub("", line).strip() for line in message.split("\n"))
+    return kind, title, text
+
+
 def _blend(c1, c2, t):
     a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
@@ -197,6 +217,8 @@ class SmartCabinetApp:
         self._settings_status = None
         self.btn_refresh = None        # nút làm mới (nằm trong Settings)
         self._last_minute = None
+        self._door_opened_at = None    # time.monotonic() lúc cửa mở (để nhấp nháy khi mở quá lâu)
+        self._door_alarm = False       # cửa mở khi chưa có phiên -> cảnh báo đỏ giữ đến khi đóng cửa
 
         self.send_arduino_cmd = None
 
@@ -355,6 +377,7 @@ class SmartCabinetApp:
         setattr(self, f"{which}_connected", bool(connected))
         if which == "arduino" and not connected:
             self.door_open = None
+            self._door_opened_at = None
             self._forget_sensor_readings()
         self.update_system_status_ui()
 
@@ -389,13 +412,14 @@ class SmartCabinetApp:
             if not self.wiegand_connected:
                 problems.append(("warn", "Đầu đọc thẻ offline"))
             if not problems:
-                view = ("ok", "System Online", "Cửa tủ đang mở" if self.door_open else "All systems operational")
+                view = ("ok", "System Online", "All systems operational")
             else:
                 bad = any(level == "bad" for level, _ in problems)
                 sub = problems[0][1] + (f" (+{len(problems) - 1})" if len(problems) > 1 else "")
                 view = ("bad" if bad else "warn", "System Error" if bad else "System Warning", sub)
         self._status_view = view
         self._apply_header_status()
+        self._apply_header_door()
         self._render_settings_status()
 
     # ================================================================ tải dữ liệu
@@ -698,6 +722,7 @@ class SmartCabinetApp:
         self.pending.clear()
         self._pending_timeout_logged = False
         self.workflow_state = self.STATE_DOOR_OPEN
+        self._door_alarm = False
         storage.audit("SESSION_OPEN", cabinet=self.selected_cabinet, user=user_info.get("code"),
                       name=user_info.get("name"))
 
@@ -846,6 +871,14 @@ class SmartCabinetApp:
     def _on_door(self, is_open):
         changed = self.door_open != is_open
         self.door_open = is_open
+        if is_open and (changed or self._door_opened_at is None):
+            self._door_opened_at = time.monotonic()
+        elif not is_open:
+            self._door_opened_at = None
+            if self._door_alarm:
+                self._door_alarm = False          # cửa đã đóng -> tắt cảnh báo đỏ
+                storage.audit("DOOR_CLOSED_AFTER_ALARM", cabinet=self.selected_cabinet)
+                self.render_action_panel()
         self.update_system_status_ui()
 
         if is_open:
@@ -857,7 +890,9 @@ class SmartCabinetApp:
 
         if is_open and self.workflow_state != self.STATE_DOOR_OPEN and changed:
             storage.audit("DOOR_OPEN_WITHOUT_SESSION", cabinet=self.selected_cabinet)
-            self._show_banner("🚨 Cửa tủ MỞ khi chưa có phiên hợp lệ! Đã ghi log.", PENDING_BG, 3500)
+            self._door_alarm = True
+            self._cancel_banner()            # cảnh báo cửa ưu tiên hơn mọi banner đang hiện
+            self.render_action_panel()
             return
 
         if not is_open and self.workflow_state == self.STATE_DOOR_OPEN:
@@ -996,15 +1031,18 @@ class SmartCabinetApp:
             widget.destroy()
         self.lbl_door_instruction = None
 
-    def _notice_frame(self, bg, border, head_fg, icon_fg, title="NOTICE"):
-        """Dựng khung ô NOTICE (icon loa + tiêu đề). Trả về (frame nội dung, hàng tiêu đề)."""
+    def _notice_frame(self, bg, border, head_fg, icon_fg, title="NOTICE", symbol=None):
+        """Dựng khung ô NOTICE (icon + tiêu đề). Trả về (frame nội dung, hàng tiêu đề)."""
         self._clear_action_panel()
         self.action_panel.config(bg=bg, highlightbackground=border, highlightcolor=border, highlightthickness=1)
         head = tk.Frame(self.action_panel, bg=bg)
         head.pack(fill=tk.X, padx=12, pady=(8, 4))
         cv = tk.Canvas(head, width=34, height=30, bg=bg, highlightthickness=0)
         cv.pack(side=tk.LEFT)
-        ui_icons.draw_megaphone(cv, 17, 15, 28, icon_fg)
+        if symbol:
+            ui_icons.draw_symbol(cv, symbol, 17, 15, 26, icon_fg, bg)
+        else:
+            ui_icons.draw_megaphone(cv, 17, 15, 28, icon_fg)
         tk.Label(head, text=title, font=FONT_NOTICE_TITLE, bg=bg, fg=head_fg).pack(side=tk.LEFT, padx=(8, 0))
         body = tk.Frame(self.action_panel, bg=bg)
         body.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 8))
@@ -1028,10 +1066,19 @@ class SmartCabinetApp:
                 self.root.after_cancel(self.banner_timer)
             except Exception:
                 pass
-        body, _ = self._notice_frame(bg_color, bg_color, WHITE, WHITE)
+        symbol, title, message = _split_symbol(message)
+        body, _ = self._notice_frame(bg_color, bg_color, WHITE, WHITE, title=title, symbol=symbol)
         tk.Label(body, text=message, font=(FONT_FAMILY, 11, "bold"), bg=bg_color, fg=WHITE,
                  justify="left", anchor="nw", wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.BOTH, expand=True)
         self.banner_timer = self.root.after(duration_ms, self._end_banner)
+
+    def _cancel_banner(self):
+        if self.banner_timer is not None:
+            try:
+                self.root.after_cancel(self.banner_timer)
+            except Exception:
+                pass
+            self.banner_timer = None
 
     def _end_banner(self):
         self.banner_timer = None
@@ -1041,6 +1088,10 @@ class SmartCabinetApp:
         if self.banner_timer is not None:  # banner đang hiển thị -> sẽ tự render khi hết
             return
         in_session = self.workflow_state == self.STATE_DOOR_OPEN
+
+        if self._door_alarm and not in_session:
+            self._render_door_alarm()
+            return
 
         if self.api_error_msg and not in_session:
             bg = OVERDUE_ROW_BG
@@ -1056,6 +1107,17 @@ class SmartCabinetApp:
             self._render_scan_card()
         else:
             self._render_door_open()
+
+    def _render_door_alarm(self):
+        """Cửa mở khi chưa có phiên hợp lệ: giữ nguyên cảnh báo ĐỎ cho tới khi nhận tín hiệu cửa đóng."""
+        bg = PENDING_BG
+        body, _ = self._notice_frame(bg, bg, WHITE, WHITE, title="CẢNH BÁO", symbol="alarm")
+        tk.Label(body, text="Cửa tủ đang MỞ khi chưa quẹt thẻ!", font=(FONT_FAMILY, 12, "bold"),
+                 bg=bg, fg=WHITE, anchor="w", justify="left",
+                 wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)
+        tk.Label(body, text="Đã ghi log. Vui lòng đóng cửa tủ ngay.", font=(FONT_FAMILY, 10),
+                 bg=bg, fg=WHITE, anchor="w", justify="left",
+                 wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X, pady=(4, 0))
 
     def _render_select_cabinet(self):
         bg = NOTICE_BG
@@ -1256,6 +1318,11 @@ class SmartCabinetApp:
         for card in self._card_list:
             if card.get("blink"):
                 self._apply_border(card)
+        if self._door_open_too_long():
+            # Mở quá lâu: icon nhấp nháy, chữ đổi qua lại "Đang mở" (cam) / "Mở quá lâu" (đỏ)
+            self.header.itemconfig("door_icon", state="normal" if self._blink_on else "hidden")
+            self.header.itemconfig("door_text", text="Đang mở" if self._blink_on else "Mở quá lâu",
+                                   fill="#fb923c" if self._blink_on else "#f87171")
         self.root.after(BLINK_MS, self._blink_loop)
 
     def _repaint_all_cards(self):
@@ -1763,7 +1830,16 @@ class SmartCabinetApp:
                       fill=HEADER_FG_MUTED, tags="st_sub")
         c.create_line(st_x - 14, 10, st_x - 14, h - 10, fill=HEADER_DIVIDER)
 
-        ck_x = st_x - 14 - 168
+        # Ô trạng thái cửa tủ (luôn hiện)
+        dr_x = st_x - 14 - 124
+        self._door_icon_pos = (dr_x + 14, mid)
+        c.create_text(dr_x + 34, mid - 9, text="Cửa tủ", anchor="w", font=(FONT_FAMILY, 8),
+                      fill=HEADER_FG_MUTED, tags="door_cap")
+        c.create_text(dr_x + 34, mid + 9, text="", anchor="w", font=(FONT_FAMILY, 11, "bold"),
+                      fill=HEADER_FG, tags="door_text")
+        c.create_line(dr_x - 14, 10, dr_x - 14, h - 10, fill=HEADER_DIVIDER)
+
+        ck_x = dr_x - 14 - 168
         ui_icons.draw_calendar(c, ck_x + 12, mid, 22, HEADER_FG)
         c.create_text(ck_x + 32, mid - 10, text="", anchor="w", font=(FONT_FAMILY, 8),
                       fill=HEADER_FG_MUTED, tags="clk_date")
@@ -1772,6 +1848,7 @@ class SmartCabinetApp:
         c.create_line(ck_x - 16, 10, ck_x - 16, h - 10, fill=HEADER_DIVIDER)
 
         self._apply_header_status()
+        self._apply_header_door()
         self._apply_clock()
 
     def _apply_header_status(self):
@@ -1788,6 +1865,28 @@ class SmartCabinetApp:
         c.itemconfig("dot_ring", fill=ring, outline=ring)
         c.itemconfig("st_title", text=title, fill=text)
         c.itemconfig("st_sub", text=sub)
+
+    def _door_view(self):
+        """(chữ, màu, có mở không) của ô Cửa tủ trên header."""
+        if self.door_open is None:
+            return "Chưa rõ", "#cbd5e1", False
+        if self.door_open:
+            return "Đang mở", "#fb923c", True
+        return "Đã đóng", "#4ade80", False
+
+    def _door_open_too_long(self):
+        return bool(self.door_open and self._door_opened_at is not None
+                    and time.monotonic() - self._door_opened_at >= DOOR_OPEN_WARN_S)
+
+    def _apply_header_door(self):
+        pos = getattr(self, "_door_icon_pos", None)
+        if pos is None:
+            return
+        text, color, is_open = self._door_view()
+        c = self.header
+        c.delete("door_icon")
+        ui_icons.draw_door(c, pos[0], pos[1], 26, color, is_open, tags="door_icon")
+        c.itemconfig("door_text", text=text, fill=color)
 
     def create_footer(self):
         footer = tk.Frame(self.root, bg=BG_COLOR, height=FOOTER_HEIGHT)

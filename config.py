@@ -145,3 +145,4 @@ NOTICE_HEIGHT = 158           # Chiều cao ô NOTICE (cột phải, dưới cù
 ALERT_BORDER = "#f5b9b9"      # Viền ô NOTICE khi cảnh báo đỏ
 EMPTY_SLOT_BG = "#f8fafc"     # Ô có trong sơ đồ nhưng DB chưa có thiết bị
 EMPTY_SLOT_FG = "#94a3b8"
+DOOR_OPEN_WARN_S = 60         # Cửa mở quá N giây -> ô "Cửa tủ" trên header nhấp nháy
