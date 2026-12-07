@@ -35,8 +35,11 @@ def device_kind(item):
 def rrect(c, x1, y1, x2, y2, r, **kw):
     """Hình chữ nhật bo góc (polygon smooth)."""
     r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
-    pts = (x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
-           x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1)
+    # Điểm đầu/cuối mỗi cạnh nhân đôi -> cạnh thẳng; điểm góc làm điểm điều khiển -> góc bo tròn đúng bán kính r
+    pts = (x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1,
+           x2, y1 + r, x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2,
+           x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2,
+           x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1)
     return c.create_polygon(pts, smooth=True, **kw)
 
 
@@ -60,11 +63,15 @@ def _headset(c, cx, cy, s, col, bg):
 
 
 def _mouse(c, cx, cy, s, col, bg):
-    w, h = s * 0.27, s * 0.43
-    rrect(c, cx - w, cy - h, cx + w, cy + h, s * 0.22, fill=col, outline=col)
-    lw = max(1, s * 0.05)
-    c.create_line(cx - w, cy - s * 0.06, cx + w, cy - s * 0.06, fill=bg, width=lw)
-    c.create_line(cx, cy - h, cx, cy - s * 0.06, fill=bg, width=lw)
+    # Thân chuột hình bầu dục + khe chia 2 nút + con lăn
+    w, h = s * 0.29, s * 0.44
+    c.create_oval(cx - w, cy - h, cx + w, cy + h, fill=col, outline=col)
+    lw = max(1, s * 0.06)
+    split_y = cy - s * 0.05
+    c.create_line(cx - w, split_y, cx + w, split_y, fill=bg, width=lw)
+    c.create_line(cx, cy - h, cx, split_y, fill=bg, width=lw)
+    wr = max(1.5, s * 0.05)
+    c.create_oval(cx - wr, cy - s * 0.3, cx + wr, cy - s * 0.15, fill=bg, outline=bg)
 
 
 def _network(c, cx, cy, s, col, bg):
@@ -184,12 +191,13 @@ def draw_status_dot(c, cx, cy, s, col, ring):
 
 
 def draw_megaphone(c, cx, cy, s, col):
-    c.create_polygon(cx - s * 0.18, cy - s * 0.14, cx + s * 0.3, cy - s * 0.42, cx + s * 0.3, cy + s * 0.34,
-                     cx - s * 0.18, cy + s * 0.06, fill=col, outline=col)
-    rrect(c, cx - s * 0.42, cy - s * 0.16, cx - s * 0.14, cy + s * 0.08, s * 0.04, fill=col, outline=col)
-    c.create_polygon(cx - s * 0.32, cy + s * 0.08, cx - s * 0.16, cy + s * 0.08, cx - s * 0.1, cy + s * 0.42,
-                     cx - s * 0.24, cy + s * 0.42, fill=col, outline=col)
-    c.create_rectangle(cx + s * 0.34, cy - s * 0.16, cx + s * 0.44, cy + s * 0.08, fill=col, outline=col)
+    # Loa cầm tay: thân nhỏ phía sau + phễu loe sang phải + vành miệng + tay cầm
+    rrect(c, cx - s * 0.44, cy - s * 0.15, cx - s * 0.16, cy + s * 0.13, s * 0.05, fill=col, outline=col)
+    c.create_polygon(cx - s * 0.2, cy - s * 0.13, cx + s * 0.3, cy - s * 0.38, cx + s * 0.3, cy + s * 0.36,
+                     cx - s * 0.2, cy + s * 0.11, fill=col, outline=col)
+    rrect(c, cx + s * 0.27, cy - s * 0.42, cx + s * 0.37, cy + s * 0.4, s * 0.04, fill=col, outline=col)
+    c.create_polygon(cx - s * 0.36, cy + s * 0.1, cx - s * 0.22, cy + s * 0.1, cx - s * 0.15, cy + s * 0.42,
+                     cx - s * 0.29, cy + s * 0.42, fill=col, outline=col)
 
 
 def draw_badge(c, kind, cx, cy, s, fill, fg="#ffffff"):
