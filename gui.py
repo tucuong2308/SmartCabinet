@@ -12,6 +12,8 @@ from config import *
 import api_service
 import storage
 import ui_icons
+from cabinet_layout import (CABINET_LAYOUT, GRID_SUBCOLS, GRID_SUBROWS, Slot, display_name,
+                            norm_control_no)
 
 ACTION_BORROW = "BORROW"
 ACTION_RETURN = "RETURN"
@@ -313,6 +315,7 @@ class SmartCabinetApp:
     def setup_ui(self):
         self._cell_font = tkfont.Font(family=FONT_FAMILY, size=9, weight="bold")
         self._cell_sub_font = tkfont.Font(family=FONT_FAMILY, size=7)
+        self._cell_small_font = tkfont.Font(family=FONT_FAMILY, size=8, weight="bold")
         self._table_font = tkfont.Font(family=FONT_FAMILY, size=8)
         self._table_small_font = tkfont.Font(family=FONT_FAMILY, size=7)
         self._table_head_font = tkfont.Font(family=FONT_FAMILY, size=7, weight="bold")
@@ -1161,7 +1164,8 @@ class SmartCabinetApp:
             self._apply_border(card)
 
     def _draw_cell(self, card):
-        """Ô bo góc: icon loại thiết bị + tên + chấm trạng thái góc phải (giống bản thiết kế)."""
+        """Ô bo góc: icon loại thiết bị + tên + chấm trạng thái góc phải.
+        Tự đổi kiểu theo hình dạng ô: ô ĐỨNG (laptop tầng 4) / ô THẤP (3 tai nghe chồng dọc) / ô thường."""
         cv, w, h = card["canvas"], card.get("w"), card.get("h")
         if not w or not h or "state" not in card:
             return   # chưa có kích thước -> <Configure> sẽ vẽ
@@ -1169,24 +1173,64 @@ class SmartCabinetApp:
         fill, border, fg, dot = style["colors"]
         cv.delete("all")
         ui_icons.rrect(cv, 2, 2, w - 2, h - 2, 9, fill=fill, outline=border, width=2, tags="frame")
-
-        isz = max(14, min(h - 18, 22))
-        ix = 8 + isz / 2
-        ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
-
         r = 4
         cv.create_oval(w - 9 - 2 * r, 7, w - 9, 7 + 2 * r, fill=dot, outline=border if dot == fill else dot)
 
-        tx = ix + isz / 2 + 6
-        max_w = w - tx - 16
-        name = self._fit_text(card["data"].get("name", "N/A"), self._cell_font, max_w)
+        label = card.get("label") or card["data"].get("name", "N/A")
         sub = card.get("sub", "")
-        if sub:
+        if h > w * 1.15:
+            # Ô đứng: icon trên, tên + cảm biến căn giữa bên dưới
+            isz = max(14, min(w - 18, 30))
+            # Tên không vừa 1 dòng -> tách 2 dòng ("Laptop" / "2")
+            lines = [label]
+            if self._cell_font.measure(label) > w - 8 and " " in label:
+                lines = label.rsplit(" ", 1)
+            iy = h / 2 - 8 - 7 * len(lines)
+            ui_icons.draw_device(cv, card["kind"], w / 2, iy, isz, fg, fill)
+            y = iy + isz / 2 + 11
+            for line in lines:
+                f = self._cell_font if self._cell_font.measure(line) <= w - 8 else self._cell_small_font
+                cv.create_text(w / 2, y, text=self._fit_text(line, f, w - 8), font=f, fill=fg)
+                y += 14
+            if sub:
+                cv.create_text(w / 2, y + 1, text=self._fit_text(sub, self._cell_sub_font, w - 8),
+                               font=self._cell_sub_font, fill=fg)
+            return
+
+        compact = h < 36
+        isz = max(12, min(h - (12 if compact else 18), 20))
+        ix = 6 + isz / 2
+        ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
+        tx = ix + isz / 2 + 5
+        max_w = w - tx - 15
+        name = self._fit_text(label, self._cell_font, max_w)
+        if compact:
+            # Ô thấp: 1 dòng, cảm biến đặt bên phải nếu còn chỗ
+            cv.create_text(tx, h / 2, text=name, anchor="w", font=self._cell_font, fill=fg)
+            if sub and self._cell_font.measure(name) + self._cell_sub_font.measure(sub) + 8 <= max_w:
+                cv.create_text(w - 20, h / 2 + 1, text=sub, anchor="e", font=self._cell_sub_font, fill=fg)
+        elif sub:
             cv.create_text(tx, h / 2 - 7, text=name, anchor="w", font=self._cell_font, fill=fg)
             cv.create_text(tx, h / 2 + 8, text=self._fit_text(sub, self._cell_sub_font, max_w + 12),
                            anchor="w", font=self._cell_sub_font, fill=fg)
         else:
             cv.create_text(tx, h / 2, text=name, anchor="w", font=self._cell_font, fill=fg)
+
+    def _draw_empty_slot(self, cv, slot, event):
+        """Ô có trong sơ đồ nhưng DB chưa có thiết bị: viền nét đứt, chữ xám."""
+        w, h = event.width, event.height
+        cv.delete("all")
+        cv.create_rectangle(3, 3, w - 3, h - 3, outline=EMPTY_SLOT_FG, dash=(4, 3), fill=EMPTY_SLOT_BG)
+        if h > w * 1.15:
+            ui_icons.draw_device(cv, slot.kind, w / 2, h / 2 - 10, max(12, min(w - 20, 24)), EMPTY_SLOT_FG,
+                                 EMPTY_SLOT_BG)
+            cv.create_text(w / 2, h / 2 + 14, text=self._fit_text(slot.label, self._cell_sub_font, w - 8),
+                           font=self._cell_sub_font, fill=EMPTY_SLOT_FG)
+        else:
+            isz = max(12, min(h - 14, 20))
+            ui_icons.draw_device(cv, slot.kind, 8 + isz / 2, h / 2, isz, EMPTY_SLOT_FG, EMPTY_SLOT_BG)
+            cv.create_text(16 + isz, h / 2, anchor="w", font=self._cell_sub_font, fill=EMPTY_SLOT_FG,
+                           text=self._fit_text(f"{slot.label} (trống)", self._cell_sub_font, w - isz - 24))
 
     @staticmethod
     def _fit_text(text, font, max_px):
@@ -1260,9 +1304,44 @@ class SmartCabinetApp:
                     print(f"⚠️ [DỮ LIỆU] Cảm biến {sensor} được gán cho nhiều thiết bị!")
                 self.sensor_cards[sensor] = card
 
+    def _layout_sections(self, items):
+        """
+        Ghép thiết bị DB vào sơ đồ tủ (cabinet_layout.py) theo mã controlNo.
+        Trả về [(tên tầng, loại icon, tên nhóm, [(slot, item hoặc None)...], số hàng con, có phải tầng phụ)].
+        Thiết bị không có trong sơ đồ -> tự xếp thành tầng phụ theo trường Layer của DB.
+        """
+        by_ctrl = {}
+        for it in items:
+            by_ctrl.setdefault(norm_control_no(it.get("name")), it)
+        used = set()
+        sections = []
+        for layer in CABINET_LAYOUT:
+            pairs = []
+            for slot in layer["slots"]:
+                item = by_ctrl.get(norm_control_no(slot.control_no))
+                if item is not None:
+                    used.add(id(item))
+                pairs.append((slot, item))
+            sections.append((f"LAYER {layer['layer']}", layer["kind"],
+                             LAYER_TITLES.get(layer["layer"], layer["title"]), pairs, GRID_SUBROWS, False))
+
+        rest = [it for it in items if id(it) not in used]
+        cols = max(1, GRID_COLUMNS)
+        span = GRID_SUBCOLS // cols
+        for name, its in self._ordered_layers(rest):
+            pairs = []
+            for idx, it in enumerate(its):
+                r, c = divmod(idx, cols)
+                kind = ui_icons.device_kind(it)
+                pairs.append((Slot(it.get("name"), it.get("name"), kind, r * 3, c * span, 3, span, ""), it))
+            kind, title = self._layer_info(its)
+            n_rows = (len(its) + cols - 1) // cols
+            sections.append((f"{name}", kind, f"{title} (ngoài sơ đồ)", pairs, n_rows * 3, True))
+        return sections
+
     def rebuild_device_and_lending_ui(self):
         """
-        Nếu bố cục (tầng / tag / cảm biến / tên) không đổi -> chỉ thay dữ liệu và tô lại màu tại chỗ.
+        Nếu bố cục (ô / tag / cảm biến / tên) không đổi -> chỉ thay dữ liệu và tô lại màu tại chỗ.
         Trước đây mỗi lần refresh (sau MỌI giao dịch) đều hủy và vẽ lại toàn bộ lưới -> nháy trắng.
         """
         if self.api_error_msg or not self.items_data:
@@ -1272,16 +1351,16 @@ class SmartCabinetApp:
             tk.Label(self.left_panel, text=f"⚠ {msg}", font=FONT_HEADER,
                      fg=color, bg=CARD_BG, wraplength=450).pack(expand=True)
         else:
-            layers = self._ordered_layers(self.items_data)
-            flat = [it for _, its in layers for it in its]
-            sig = tuple((it.get("layer"), it.get("id"), it.get("sensor"), it.get("name")) for it in flat)
-            if sig == self._grid_sig and len(self._card_list) == len(flat):
-                for card, item in zip(self._card_list, flat):
+            sections = self._layout_sections(self.items_data)
+            placed = [(slot, it) for sec in sections for slot, it in sec[3] if it is not None]
+            sig = tuple((slot, it.get("id"), it.get("sensor"), it.get("name")) for slot, it in placed)
+            if sig == self._grid_sig and len(self._card_list) == len(placed):
+                for card, (_, item) in zip(self._card_list, placed):
                     card["data"] = item
                 self._index_cards()
             else:
                 self._clear_grid()
-                self._build_grid(layers)
+                self._build_grid(sections)
                 self._grid_sig = sig
             # Bỏ ô đỏ / ô lệch của cảm biến không còn gán thiết bị nào (đổi dữ liệu DB)
             self.anomalies &= set(self.sensor_cards)
@@ -1293,16 +1372,19 @@ class SmartCabinetApp:
         self.update_borrowing_list()
         self.update_summary()
 
-    def _build_grid(self, layers):
-        """Mỗi tầng 1 khối: ô tên tầng (icon + LAYER n + nhóm) bên trái, lưới GRID_COLUMNS cột bên phải."""
-        cols = max(1, GRID_COLUMNS)
-        for i, (layer_name, items) in enumerate(layers):
+    def _build_grid(self, sections):
+        """
+        Mỗi tầng 1 khối: ô tên tầng (icon + LAYER n + nhóm) bên trái, sơ đồ ô bên phải.
+        Sơ đồ là lưới GRID_SUBCOLS x n hàng con đều nhau; mỗi ô chiếm (rowspan x colspan) ô con
+        -> vẽ được cả ô thường (2x3), ô đứng (laptop) và ô thấp (3 tai nghe chồng dọc) như bản vẽ.
+        """
+        unit_h = (CELL_HEIGHT + 4) / 3   # 1 hàng ô thường = 3 hàng con
+        for i, (layer_name, kind, subtitle, pairs, n_subrows, _extra) in enumerate(sections):
             if i:
                 tk.Frame(self.left_panel, bg=DIVIDER, height=1).pack(fill=tk.X, pady=3)
             row = tk.Frame(self.left_panel, bg=CARD_BG)
             row.pack(fill=tk.X)
 
-            kind, subtitle = self._layer_info(items)
             tile = tk.Frame(row, bg=LAYER_TILE_BG, width=84)
             tile.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6), pady=2)
             tile.pack_propagate(False)
@@ -1316,15 +1398,23 @@ class SmartCabinetApp:
             tk.Label(inner, text=subtitle, font=(FONT_FAMILY, 8), bg=LAYER_TILE_BG, fg=TEXT_LIGHT,
                      wraplength=80, justify="center").pack()
 
-            grid_f = tk.Frame(row, bg=CARD_BG)
+            grid_f = tk.Frame(row, bg=CARD_BG, height=round(n_subrows * unit_h))
             grid_f.pack(side=tk.LEFT, fill=tk.X, expand=True)
-            for c in range(cols):
-                grid_f.columnconfigure(c, weight=1, uniform="cell")
-            for idx, item in enumerate(items):
-                r, c = divmod(idx, cols)
-                cv = tk.Canvas(grid_f, width=60, height=CELL_HEIGHT, bg=CARD_BG, highlightthickness=0)
-                cv.grid(row=r, column=c, padx=2, pady=2, sticky="nsew")
-                card = {"canvas": cv, "data": item, "kind": ui_icons.device_kind(item)}
+            grid_f.grid_propagate(False)
+            for c in range(GRID_SUBCOLS):
+                grid_f.columnconfigure(c, weight=1, uniform="subcol")
+            for r in range(n_subrows):
+                grid_f.rowconfigure(r, weight=1, uniform="subrow")
+
+            for slot, item in pairs:
+                cv = tk.Canvas(grid_f, width=1, height=1, bg=CARD_BG, highlightthickness=0)
+                cv.grid(row=slot.row, column=slot.col, rowspan=slot.rowspan, columnspan=slot.colspan,
+                        padx=2, pady=2, sticky="nsew")
+                if item is None:
+                    cv.bind("<Configure>", lambda e, c=cv, s=slot: self._draw_empty_slot(c, s, e))
+                    continue
+                card = {"canvas": cv, "data": item, "kind": slot.kind or ui_icons.device_kind(item),
+                        "label": slot.label}
                 cv.bind("<Configure>", lambda e, cd=card: self._on_cell_configure(cd, e))
                 self._card_list.append(card)
         self._index_cards()
@@ -1431,8 +1521,10 @@ class SmartCabinetApp:
         for rec in self.lending_data:
             borrow = _parse_dt(rec.get("LENDING_requestDate"))
             due = _due_time(rec, borrow)
+            control_no = str(rec.get("controlNo") or rec.get("NameOf_Equipment") or "N/A")
             rows.append({
-                "device": str(rec.get("controlNo") or rec.get("NameOf_Equipment") or "N/A"),
+                "control_no": control_no,
+                "device": display_name(control_no),   # 'ENG-00060' -> 'Headset 2' theo sơ đồ tủ
                 "employee": _employee_name(rec),
                 "dept": str(rec.get("LENDING_requestDept") or "N/A"),
                 "borrow": borrow,
@@ -1563,11 +1655,12 @@ class SmartCabinetApp:
         tree.configure(yscrollcommand=scroll.set)
         for name, width, anchor in LIST_COLUMNS:
             tree.heading(name, text=name)
-            tree.column(name, width=int(width * 2.2), anchor="center" if anchor == "center" else "w")
+            tree.column(name, width=220 if name == "Device" else int(width * 2), anchor="center" if anchor == "center" else "w")
         tree.tag_configure("overdue", background=OVERDUE_ROW_BG, foreground=OVERDUE_ROW_FG)
         for idx, r in enumerate(self._lending_rows(), start=1):
             tree.insert("", tk.END, tags=("overdue",) if r["overdue"] else (), values=(
-                idx, r["device"], r["employee"], r["dept"], r["borrow_text"], r["due_text"],
+                idx, r["device"] if r["device"] == r["control_no"] else f"{r['device']} ({r['control_no']})",
+                r["employee"], r["dept"], r["borrow_text"], r["due_text"],
                 "⚠ Overdue" if r["overdue"] else "● On time"))
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)

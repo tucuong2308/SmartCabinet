@@ -6,12 +6,13 @@ Mọi hàm vẽ nhận (canvas, cx, cy, size, color, bg) và vẽ trong ô vuôn
 import math
 
 # Loại thiết bị -> (từ khóa nhận diện, tên nhóm hiển thị ở ô tầng)
+# Thứ tự quan trọng: từ khóa cụ thể đứng trước (VD "passive probe" trước "probe").
 DEVICE_KINDS = (
     ("headset", ("headset", "headphone", "tai nghe"), "Headset"),
-    ("mouse", ("multi", "mouse", "chuột", "chuot"), "Multi (Mouse)"),
-    ("network", ("passive", "network", "switch", "hub", "lan", "router"), "Passive / Network"),
-    ("laptop", ("laptop", "notebook", "máy tính", "may tinh", "pc"), "Laptop"),
-    ("phone", ("handy", "phone", "điện thoại", "dien thoai", "mobile"), "Handy"),
+    ("multimeter", ("multimeter", "multi meter", "multi", "vạn năng", "van nang"), "Multimeter"),
+    ("probe", ("passive probe", "probe", "passive", "đầu đo", "dau do"), "Passive Probe"),
+    ("manometer", ("manometer", "handy", "áp kế", "ap ke", "pressure"), "Manometer"),
+    ("laptop", ("laptop", "notebook", "máy tính", "may tinh", "pc-laptop"), "Laptop"),
     ("speaker", ("speaker", "loa"), "Speaker"),
     ("socket", ("socket", "ổ cắm", "o cam", "adapter", "plug"), "Socket"),
 )
@@ -23,8 +24,8 @@ def device_kind(item):
     """Đoán loại thiết bị từ tên / mã / Category để chọn icon."""
     raw = item.get("raw_data") or {}
     text = " ".join(str(v or "") for v in (
-        item.get("name"), item.get("vn_name"), raw.get("Category"), raw.get("Category1"),
-        raw.get("NameOf_Equipment"), raw.get("equipmentName"),
+        item.get("name"), item.get("vn_name"), raw.get("NameOf_Equipment"), raw.get("equipmentName"),
+        raw.get("equipmentName_EN"), raw.get("equipmentName_VI"), raw.get("Category"), raw.get("Category1"),
     )).lower()
     for kind, keywords, _ in DEVICE_KINDS:
         if any(k in text for k in keywords):
@@ -131,6 +132,42 @@ def _box(c, cx, cy, s, col, bg):
     c.create_line(p[5][0], p[5][1], cx, cy, p[1][0], p[1][1], fill=col, width=lw)
 
 
+def _multimeter(c, cx, cy, s, col, bg):
+    """Đồng hồ vạn năng: thân đứng, màn hình trên, núm xoay giữa, 2 lỗ cắm que đo dưới."""
+    rrect(c, cx - s * 0.3, cy - s * 0.44, cx + s * 0.3, cy + s * 0.44, s * 0.09, fill=col, outline=col)
+    c.create_rectangle(cx - s * 0.2, cy - s * 0.34, cx + s * 0.2, cy - s * 0.12, fill=bg, outline=bg)
+    r = s * 0.13
+    c.create_oval(cx - r, cy + s * 0.08 - r, cx + r, cy + s * 0.08 + r, outline=bg, width=max(1, s * 0.05))
+    c.create_line(cx, cy + s * 0.08, cx + r * 0.7, cy + s * 0.08 - r * 0.7, fill=bg, width=max(1, s * 0.05))
+    d = s * 0.045
+    for dx in (-0.13, 0.13):
+        c.create_oval(cx + dx * s - d, cy + s * 0.33 - d, cx + dx * s + d, cy + s * 0.33 + d, fill=bg, outline=bg)
+
+
+def _probe(c, cx, cy, s, col, bg):
+    """Đầu đo passive probe: thân chéo + mũi đo + dây cáp cong + kẹp mát."""
+    lw = max(2, s * 0.17)
+    c.create_line(cx - s * 0.12, cy + s * 0.12, cx + s * 0.2, cy - s * 0.2, fill=col, width=lw, capstyle="round")
+    c.create_line(cx + s * 0.2, cy - s * 0.2, cx + s * 0.42, cy - s * 0.42, fill=col, width=max(1, s * 0.05))
+    c.create_line(cx + s * 0.12, cy - s * 0.12, cx + s * 0.27, cy - s * 0.27, fill=col, width=max(1.5, s * 0.1))
+    c.create_line(cx - s * 0.12, cy + s * 0.12, cx - s * 0.3, cy + s * 0.12, cx - s * 0.36, cy + s * 0.3,
+                  cx - s * 0.2, cy + s * 0.42, smooth=True, fill=col, width=max(1, s * 0.06))
+    c.create_line(cx + s * 0.02, cy - s * 0.02, cx + s * 0.02, cy + s * 0.26, fill=col, width=max(1, s * 0.05))
+    c.create_line(cx - s * 0.03, cy + s * 0.26, cx + s * 0.08, cy + s * 0.26, fill=col, width=max(1, s * 0.07))
+
+
+def _manometer(c, cx, cy, s, col, bg):
+    """Áp kế cầm tay: đầu nối khí trên, thân máy, mặt đồng hồ tròn có kim."""
+    c.create_rectangle(cx - s * 0.06, cy - s * 0.46, cx + s * 0.06, cy - s * 0.3, fill=col, outline=col)
+    c.create_rectangle(cx - s * 0.12, cy - s * 0.34, cx + s * 0.12, cy - s * 0.27, fill=col, outline=col)
+    rrect(c, cx - s * 0.28, cy - s * 0.27, cx + s * 0.28, cy + s * 0.44, s * 0.09, fill=col, outline=col)
+    r = s * 0.17
+    gy = cy - s * 0.02
+    c.create_oval(cx - r, gy - r, cx + r, gy + r, fill=bg, outline=bg)
+    c.create_line(cx, gy, cx + r * 0.65, gy - r * 0.55, fill=col, width=max(1, s * 0.05))
+    c.create_rectangle(cx - s * 0.16, cy + s * 0.24, cx + s * 0.16, cy + s * 0.33, fill=bg, outline=bg)
+
+
 def _hex_points(cx, cy, s):
     a, b = s * 0.38, s * 0.21
     return [(cx, cy - s * 0.42), (cx + a, cy - b), (cx + a, cy + b),
@@ -138,8 +175,10 @@ def _hex_points(cx, cy, s):
 
 
 _DEVICE_DRAW = {
-    "headset": _headset, "mouse": _mouse, "network": _network, "laptop": _laptop,
-    "phone": _phone, "speaker": _speaker, "socket": _socket, "box": _box,
+    "headset": _headset, "multimeter": _multimeter, "probe": _probe, "manometer": _manometer,
+    "laptop": _laptop, "speaker": _speaker, "socket": _socket, "box": _box,
+    # icon cũ, giữ cho thiết bị khác có thể thêm sau
+    "mouse": _mouse, "network": _network, "phone": _phone,
 }
 
 
