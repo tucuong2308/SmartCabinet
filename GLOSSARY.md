@@ -52,7 +52,7 @@ _Avoid_: Mã thiết bị, tag
 _Avoid_: Scan RFID, quét tem
 
 **Phiên**:
-Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến khi cửa đóng, hết 5 phút, hoặc **Người dùng** khác **Quẹt thẻ**. **Sự cố** của **Phiên** được chốt khi **Phiên** kết thúc.
+Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến khi cửa đóng hoặc **Người dùng** khác **Quẹt thẻ**; quá 5 phút mà cửa chưa đóng thì **Phiên** vẫn tiếp tục nhưng đã NG. **Sự cố** của **Phiên** được chốt khi **Phiên** kết thúc.
 _Avoid_: Session, lượt
 
 **Mượn**:
