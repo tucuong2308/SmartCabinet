@@ -3,12 +3,15 @@ import threading
 import time
 import traceback
 import tkinter as tk
+import tkinter.font as tkfont
+from collections import Counter
 from tkinter import ttk
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from config import *
 import api_service
 import storage
+import ui_icons
 
 ACTION_BORROW = "BORROW"
 ACTION_RETURN = "RETURN"
@@ -22,16 +25,28 @@ CELL_PLACED = "placed"          # trong phiên: thiết bị "borrowed" đã đ�
 CELL_ANOMALY = "anomaly"        # ngoài phiên: cảm biến lệch với DB
 CELL_PROCESSING = "processing"  # đang gửi giao dịch lên server
 
-# state -> (nền, chữ, viền, dòng trạng thái, nhấp nháy, chú thích)
+# state -> màu (nền, viền, chữ/icon, chấm), dòng trạng thái, nhấp nháy, chú thích. Màu/logic giữ như cũ.
 CELL_STYLES = {
-    CELL_AVAILABLE:  (AVAIL_BG, AVAIL_FG, AVAIL_BORDER, "✓ Available", False, "Available"),
-    CELL_BORROWED:   (IN_USE_BG, IN_USE_FG, IN_USE_BORDER, "● ĐANG MƯỢN", False, "Đang mượn"),
-    CELL_TAKEN:      (TAKEN_BG, TAKEN_FG, TAKEN_BORDER, "▲ QUÉT MƯỢN", True, "Đã lấy - quét"),
-    CELL_PLACED:     (PLACED_BG, PLACED_FG, PLACED_BORDER, "▼ QUÉT TRẢ", True, "Đã đặt - quét"),
-    CELL_ANOMALY:    (ANOMALY_BG, ANOMALY_FG, ANOMALY_BORDER, "⚠ NG", False, "NG"),
-    CELL_PROCESSING: (PROCESSING_BG, PROCESSING_FG, PROCESSING_BORDER, "↻ Processing", False, "Processing"),
+    CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "sub": "✓ Available", "blink": False, "legend": "Available"},
+    CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "sub": "● ĐANG MƯỢN", "blink": False, "legend": "Đang mượn"},
+    CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "sub": "▲ QUÉT MƯỢN", "blink": True, "legend": "Đã lấy - quét"},
+    CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "sub": "▼ QUÉT TRẢ", "blink": True, "legend": "Đã đặt - quét"},
+    CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "sub": "⚠ NG", "blink": False, "legend": "NG"},
+    CELL_PROCESSING: {"colors": CELL_PROCESSING_COLORS, "sub": "↻ Processing", "blink": False, "legend": "Processing"},
 }
 LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_ANOMALY, CELL_PROCESSING)
+
+HEADER_HEIGHT = 58
+FOOTER_HEIGHT = 22
+OVERLAY_TIMEOUT_MS = 60000     # cửa sổ Settings / View All tự đóng sau 60 s (kiosk)
+# Cột bảng "Current Borrowing List": (tên, rộng px, căn lề)
+LIST_COLUMNS = (("#", 14, "center"), ("Device", 62, "w"), ("Employee", 62, "w"), ("Dept", 30, "w"),
+                ("Borrow Time", 64, "w"), ("Due Time", 64, "w"), ("Status", 58, "w"))
+TIME_COLUMNS = ("Borrow Time", "Due Time")
+# Trường hạn trả có thể có trong bản ghi mượn (server mới)
+DUE_FIELDS = ("LENDING_dueDate", "LENDING_DueDate", "DueDate", "Due_Date", "dueDate", "ReturnDueDate",
+              "Plan_Return_Date")
+NAME_FIELDS = ("Borrow_Name", "LENDING_RequesterName", "RequesterName", "FullName", "Name")
 
 
 def _sensor_sort_key(code):
@@ -46,6 +61,63 @@ def _fmt_time(raw):
         date_p, time_p = raw.split("T", 1)
         return f"{date_p[-5:].replace('-', '/')} {time_p[:5]}"
     return raw
+
+
+def _parse_dt(raw):
+    """'2024-11-03T08:20:00.000Z' / '2024-11-03 08:20:00' -> datetime (giờ như server lưu), lỗi -> None."""
+    if isinstance(raw, datetime):
+        return raw
+    text = str(raw or "").strip().replace("T", " ")
+    for fmt, n in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
+        try:
+            return datetime.strptime(text[:n], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _due_time(rec, borrow):
+    """Hạn trả: lấy từ bản ghi nếu có, không thì theo LOAN_DUE_TIME trong config."""
+    for field in DUE_FIELDS:
+        due = _parse_dt(rec.get(field))
+        if due:
+            return due
+    if borrow is None or not LOAN_DUE_TIME:
+        return None
+    try:
+        hh, mm = (int(x) for x in str(LOAN_DUE_TIME).split(":", 1))
+    except ValueError:
+        return None
+    due = borrow.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if borrow >= due:
+        due += timedelta(days=1)
+    return due
+
+
+def _fmt_dt(dt):
+    return dt.strftime("%d/%m %H:%M") if dt else ""
+
+
+def _employee_name(rec):
+    for field in NAME_FIELDS:
+        value = str(rec.get(field) or "").strip()
+        if value:
+            return value
+    return str(rec.get("LENDING_Requester") or "N/A")
+
+
+def _short_name(name):
+    """'Nguyễn Thị An' -> 'Nguyễn T. A' (giống bảng trong bản thiết kế)."""
+    parts = str(name).split()
+    if len(parts) >= 3 and len(name) > 11:
+        return f"{parts[0]} {parts[1][0]}. {parts[-1][0]}"
+    return str(name)
+
+
+def _blend(c1, c2, t):
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
 
 
 class SmartCabinetApp:
@@ -112,6 +184,16 @@ class SmartCabinetApp:
         self.loading = False
         self._pending_timeout_logged = False
         self.lbl_door_instruction = None
+
+        # --- Giao diện ---
+        self._api_checked = False      # đã có kết quả tải API lần đầu chưa (header "Connecting...")
+        self._status_view = None       # (mức, tiêu đề, dòng phụ) của trạng thái hệ thống trên header
+        self._overlay = None           # cửa sổ nổi Settings / View All
+        self._overlay_kind = None
+        self._overlay_timer = None
+        self._settings_status = None
+        self.btn_refresh = None        # nút làm mới (nằm trong Settings)
+        self._last_minute = None
 
         self.send_arduino_cmd = None
 
@@ -229,28 +311,41 @@ class SmartCabinetApp:
 
     # ================================================================ UI khung
     def setup_ui(self):
-        self.main_container = tk.Frame(self.root, bg=BG_COLOR, padx=10, pady=10)
-        self.main_container.pack(fill=tk.BOTH, expand=True)
+        self._cell_font = tkfont.Font(family=FONT_FAMILY, size=9, weight="bold")
+        self._cell_sub_font = tkfont.Font(family=FONT_FAMILY, size=7)
+        self._table_font = tkfont.Font(family=FONT_FAMILY, size=8)
+        self._table_small_font = tkfont.Font(family=FONT_FAMILY, size=7)
+        self._table_head_font = tkfont.Font(family=FONT_FAMILY, size=7, weight="bold")
 
         self.create_header()
+        self.create_footer()
 
-        self.middle_frame = tk.Frame(self.main_container, bg=BG_COLOR)
-        self.middle_frame.pack(fill=tk.BOTH, expand=True, pady=10)
+        self.main_container = tk.Frame(self.root, bg=BG_COLOR, padx=8, pady=8)
+        self.main_container.pack(fill=tk.BOTH, expand=True)
 
-        self.left_panel = tk.Frame(self.middle_frame, bg=BG_COLOR)
-        self.left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
-
-        self.right_panel = tk.Frame(self.middle_frame, bg=WHITE, width=420)
-        self.right_panel.pack(side=tk.RIGHT, fill=tk.Y)
+        # Cột phải: Overview / Current Borrowing List / NOTICE
+        self.right_panel = tk.Frame(self.main_container, bg=BG_COLOR, width=RIGHT_PANEL_WIDTH)
+        self.right_panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
         self.right_panel.pack_propagate(False)
-        self.create_borrowing_list()   # dựng 1 lần, sau đó chỉ cập nhật dữ liệu
+        self.create_overview(self.right_panel)
+        self.action_panel = tk.Frame(self.right_panel, bg=NOTICE_BG, height=NOTICE_HEIGHT)
+        self.action_panel.pack(side=tk.BOTTOM, fill=tk.X)
+        self.action_panel.pack_propagate(False)
+        self.create_borrowing_list(self.right_panel)   # dựng 1 lần, sau đó chỉ cập nhật dữ liệu
 
-        self.create_bottom_panel()
+        # Cột trái: Cabinet Layout (lưới thiết bị theo tầng)
+        self.create_layout_card(self.main_container)
 
         style = ttk.Style()
         style.theme_use("clam")
         style.configure("Treeview.Heading", font=(FONT_FAMILY, 9, "bold"), background="#f1f5f9")
         style.configure("Treeview", font=(FONT_FAMILY, 9), rowheight=25)
+
+        self.update_borrowing_list()
+        self.update_summary()
+        self.update_system_status_ui()
+        self.update_clock()
+        self.render_action_panel()
 
     def _apply_device_status(self, which, connected):
         setattr(self, f"{which}_connected", bool(connected))
@@ -276,26 +371,28 @@ class SmartCabinetApp:
         self.render_action_panel()
 
     def update_system_status_ui(self):
-        if self.rfid_connected and self.wiegand_connected:
-            self.lbl_rfid_status.config(text="🟢 RFID & Wiegand: Online", fg=AVAIL_FG)
-        elif self.rfid_connected or self.wiegand_connected:
-            part = "UHF Only" if self.rfid_connected else "Wiegand Only"
-            self.lbl_rfid_status.config(text=f"🟡 Reader: {part}", fg=NOTICE_TITLE_FG)
+        """Ô trạng thái trên header: System Online / Warning / Error (+ chi tiết trong Settings)."""
+        if not self._api_checked:
+            view = ("warn", "Connecting...", "Đang kết nối máy chủ")
         else:
-            self.lbl_rfid_status.config(text="🔴 RFID Reader: Offline", fg=BORROW_FG)
-
-        mega = "OK" if self.arduino_connected else "Offline"
-        if self.door_open is None:
-            self.lbl_door_status.config(text=f"⚪ Door: Unknown | Mega: {mega}", fg=TEXT_LIGHT)
-        elif self.door_open:
-            self.lbl_door_status.config(text=f"🟠 Door: Open | Mega: {mega}", fg=NOTICE_TITLE_FG)
-        else:
-            self.lbl_door_status.config(text=f"🟢 Door: Closed | Mega: {mega}", fg=AVAIL_FG)
-
-        if self.api_connected:
-            self.lbl_api_status.config(text="🟢 Server API: Connected", fg=AVAIL_FG)
-        else:
-            self.lbl_api_status.config(text="🔴 Server API: Disconnected", fg=BORROW_FG)
+            problems = []
+            if not self.api_connected:
+                problems.append(("bad", "Server API mất kết nối"))
+            if not self.arduino_connected:
+                problems.append(("bad", "Arduino Mega offline"))
+            if not self.rfid_connected:
+                problems.append(("warn", "Đầu đọc UHF offline"))
+            if not self.wiegand_connected:
+                problems.append(("warn", "Đầu đọc thẻ offline"))
+            if not problems:
+                view = ("ok", "System Online", "Cửa tủ đang mở" if self.door_open else "All systems operational")
+            else:
+                bad = any(level == "bad" for level, _ in problems)
+                sub = problems[0][1] + (f" (+{len(problems) - 1})" if len(problems) > 1 else "")
+                view = ("bad" if bad else "warn", "System Error" if bad else "System Warning", sub)
+        self._status_view = view
+        self._apply_header_status()
+        self._render_settings_status()
 
     # ================================================================ tải dữ liệu
     def refresh_api_data(self, reset_state=False):
@@ -303,7 +400,7 @@ class SmartCabinetApp:
         if self.loading:
             return
         self.loading = True
-        self.btn_refresh.config(text="↻ LOADING...", state=tk.DISABLED)
+        self._sync_refresh_btn()
         allow_switch = self.workflow_state != self.STATE_DOOR_OPEN
         threading.Thread(
             target=self._fetch_worker,
@@ -332,7 +429,8 @@ class SmartCabinetApp:
 
     def _on_fetch_complete(self, result, reset_state):
         self.loading = False
-        self.btn_refresh.config(text="↻ REFRESH", state=tk.NORMAL)
+        self._api_checked = True
+        self._sync_refresh_btn()
         in_session = self.workflow_state == self.STATE_DOOR_OPEN
 
         if result["error"]:
@@ -360,8 +458,8 @@ class SmartCabinetApp:
             if in_session and self.current_user:
                 self.user_borrowed_count = self._count_user_borrowed(self.current_user.get("code", ""))
 
-        self.lbl_cabinet_subtitle.config(
-            text=f"Cabinet: {self.selected_cabinet}  |  Auto Borrow / Return"
+        self.lbl_layout_subtitle.config(
+            text=f"Real-time device status  •  {self.selected_cabinet}"
         )
         self.update_system_status_ui()
         self.rebuild_device_and_lending_ui()
@@ -884,7 +982,7 @@ class SmartCabinetApp:
         if self.workflow_state == self.STATE_DOOR_OPEN:
             self._reset_session_timer()
 
-    # ================================================================ thanh hành động (dưới)
+    # ================================================================ ô NOTICE (thông báo / hướng dẫn)
     def _pending_text(self):
         return ", ".join(f"{s} ({ACTION_LABEL[a]})" for s, a in sorted(self.pending.items(),
                                                                        key=lambda kv: _sensor_sort_key(kv[0])))
@@ -894,18 +992,41 @@ class SmartCabinetApp:
             widget.destroy()
         self.lbl_door_instruction = None
 
+    def _notice_frame(self, bg, border, head_fg, icon_fg, title="NOTICE"):
+        """Dựng khung ô NOTICE (icon loa + tiêu đề). Trả về (frame nội dung, hàng tiêu đề)."""
+        self._clear_action_panel()
+        self.action_panel.config(bg=bg, highlightbackground=border, highlightcolor=border, highlightthickness=1)
+        head = tk.Frame(self.action_panel, bg=bg)
+        head.pack(fill=tk.X, padx=12, pady=(8, 4))
+        cv = tk.Canvas(head, width=34, height=30, bg=bg, highlightthickness=0)
+        cv.pack(side=tk.LEFT)
+        ui_icons.draw_megaphone(cv, 17, 15, 28, icon_fg)
+        tk.Label(head, text=title, font=FONT_NOTICE_TITLE, bg=bg, fg=head_fg).pack(side=tk.LEFT, padx=(8, 0))
+        body = tk.Frame(self.action_panel, bg=bg)
+        body.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 8))
+        return body, head
+
+    @staticmethod
+    def _bullet(parent, text, bg, fg, dot, font=None):
+        row = tk.Frame(parent, bg=bg)
+        row.pack(fill=tk.X, pady=1)
+        cv = tk.Canvas(row, width=12, height=16, bg=bg, highlightthickness=0)
+        cv.pack(side=tk.LEFT, anchor="n")
+        cv.create_oval(2, 5, 10, 13, fill=dot, outline=dot)
+        lbl = tk.Label(row, text=text, font=font or FONT_NOTICE_TEXT, bg=bg, fg=fg, justify="left", anchor="w",
+                       wraplength=RIGHT_PANEL_WIDTH - 70)
+        lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
+        return lbl
+
     def _show_banner(self, message, bg_color, duration_ms=2500):
         if self.banner_timer is not None:
             try:
                 self.root.after_cancel(self.banner_timer)
             except Exception:
                 pass
-        self._clear_action_panel()
-        self.action_panel.config(bg=bg_color, highlightthickness=0)
-        tk.Label(
-            self.action_panel, text=message, font=(FONT_FAMILY, 12, "bold"),
-            bg=bg_color, fg=WHITE, justify="center", wraplength=480
-        ).pack(expand=True, fill=tk.BOTH, padx=10)
+        body, _ = self._notice_frame(bg_color, bg_color, WHITE, WHITE)
+        tk.Label(body, text=message, font=(FONT_FAMILY, 11, "bold"), bg=bg_color, fg=WHITE,
+                 justify="left", anchor="nw", wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.BOTH, expand=True)
         self.banner_timer = self.root.after(duration_ms, self._end_banner)
 
     def _end_banner(self):
@@ -915,15 +1036,14 @@ class SmartCabinetApp:
     def render_action_panel(self):
         if self.banner_timer is not None:  # banner đang hiển thị -> sẽ tự render khi hết
             return
-        self._clear_action_panel()
         in_session = self.workflow_state == self.STATE_DOOR_OPEN
 
         if self.api_error_msg and not in_session:
-            self.action_panel.config(bg=BORROW_FG, highlightthickness=0)
-            tk.Label(
-                self.action_panel, text=f"⚠️ LỖI HỆ THỐNG\n{self.api_error_msg}",
-                font=(FONT_FAMILY, 12, "bold"), bg=BORROW_FG, fg=WHITE, justify="center", wraplength=480
-            ).pack(expand=True, fill=tk.BOTH, padx=8)
+            bg = OVERDUE_ROW_BG
+            body, _ = self._notice_frame(bg, ALERT_BORDER, OVERDUE_ROW_FG, STATUS_BAD, "LỖI HỆ THỐNG")
+            self._bullet(body, self.api_error_msg, bg, OVERDUE_ROW_FG, STATUS_BAD)
+            self._bullet(body, "Mở Settings → Làm mới dữ liệu để thử lại.", bg, OVERDUE_ROW_FG, STATUS_BAD,
+                         font=(FONT_FAMILY, 9))
             return
 
         if self.workflow_state == self.STATE_SELECT_CABINET:
@@ -934,80 +1054,70 @@ class SmartCabinetApp:
             self._render_door_open()
 
     def _render_select_cabinet(self):
-        self.action_panel.config(bg=WHITE, highlightbackground=CABINET_BTN_BG, highlightthickness=2)
-        tk.Label(self.action_panel, text="CHỌN TỦ THIẾT BỊ", font=(FONT_FAMILY, 10, "bold"),
-                 bg=WHITE, fg=CABINET_BTN_BG).pack(pady=(4, 2))
-
-        cab_row = tk.Frame(self.action_panel, bg=WHITE)
-        cab_row.pack(fill=tk.BOTH, expand=True, padx=10, pady=(2, 8))
+        bg = NOTICE_BG
+        body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, NOTICE_ICON)
+        self._bullet(body, "Vui lòng chọn tủ thiết bị:", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        cab_row = tk.Frame(body, bg=bg)
+        cab_row.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
         for cab in self.cabinets_list:
             cab_name = cab.get("Cabinet")
             if not cab_name:
                 continue
             tk.Button(
-                cab_row, text=f"🗄️ {cab_name}\n({cab.get('TotalEquipment', 0)} thiết bị)",
-                font=(FONT_FAMILY, 11, "bold"), bg=CABINET_BTN_BG, fg=WHITE,
+                cab_row, text=f"{cab_name}\n({cab.get('TotalEquipment', 0)} thiết bị)",
+                font=(FONT_FAMILY, 10, "bold"), bg=CABINET_BTN_BG, fg=WHITE, bd=0,
                 activebackground="#4338ca", activeforeground=WHITE, relief=tk.FLAT, cursor="hand2",
                 command=lambda name=cab_name: self.on_select_cabinet(name)
-            ).pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
+            ).pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=3)
 
     def _render_scan_card(self):
-        bg = PRIMARY_BLUE
-        self.action_panel.config(bg=bg, highlightthickness=0)
-        content = tk.Frame(self.action_panel, bg=bg)
-        content.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
-
-        tk.Label(content, text=f"TỦ: {self.selected_cabinet}  •  TỰ ĐỘNG NHẬN DIỆN MƯỢN / TRẢ",
-                 font=(FONT_FAMILY, 10, "bold"), bg=bg, fg="#bae6fd", anchor="w").pack(fill=tk.X, pady=(2, 2))
+        bg = NOTICE_BG
+        body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, NOTICE_ICON)
         if self.verifying_card:
-            text = "⏳ Đang xác thực thẻ nhân viên..."
-        elif self.anomalies and SENSOR_ENFORCE:
+            self._bullet(body, "Đang xác thực thẻ nhân viên...", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+            return
+        if self.anomalies and SENSOR_ENFORCE:
             bad = ", ".join(sorted(self.anomalies, key=_sensor_sort_key))
-            text = f"🔴 Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị"
-        else:
-            text = "((•)) Vui lòng quét thẻ nhân viên để mở tủ..."
-        tk.Label(content, text=text, font=(FONT_FAMILY, 12 if self.anomalies else 14, "bold"), bg=bg, fg=WHITE,
-                 anchor="w", justify="left", wraplength=480).pack(fill=tk.X)
+            self._bullet(body, f"Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị.",
+                         bg, OVERDUE_ROW_FG, STATUS_BAD)
+        self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Lấy / đặt thiết bị rồi quét RFID để mượn / trả.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
-        bg = PENDING_BG if (self.pending and SENSOR_ENFORCE) else BORROW_BTN_BG
+        alert = bool(self.pending and SENSOR_ENFORCE)
+        bg = OVERDUE_ROW_BG if alert else NOTICE_BG
+        border = ALERT_BORDER if alert else NOTICE_BORDER
+        text_fg = OVERDUE_ROW_FG if alert else NOTICE_TEXT_FG
+        dot = STATUS_BAD if alert else NOTICE_ICON
         user = self.current_user or {}
-        self.action_panel.config(bg=bg, highlightthickness=0)
 
-        content = tk.Frame(self.action_panel, bg=bg)
-        content.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
-        text_frame = tk.Frame(content, bg=bg)
-        text_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        body, head = self._notice_frame(bg, border, OVERDUE_ROW_FG if alert else NOTICE_HEAD_FG, dot)
+        tk.Button(
+            head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
+            activebackground=ACCENT_BLUE, activeforeground=WHITE,
+            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
+        ).pack(side=tk.RIGHT)
 
         tk.Label(
-            text_frame,
-            text=f"✅ {user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})"
-                 f"  •  Đang mượn: {self.user_borrowed_count}",
-            font=(FONT_FAMILY, 10, "bold"), bg=bg, fg=WHITE, anchor="w"
-        ).pack(fill=tk.X, pady=(2, 2))
+            body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})"
+                       f"  •  Đang mượn: {self.user_borrowed_count}",
+            font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w"
+        ).pack(fill=tk.X, pady=(0, 2))
 
         if self.processing_uhf:
-            instruction = "⏳ Đang xử lý giao dịch..."
-        elif self.pending and SENSOR_ENFORCE:
-            instruction = f"🔴 Ô [{self._pending_text()}] ĐANG CHỜ QUÉT UHF RFID!"
+            instruction = "Đang xử lý giao dịch..."
+        elif alert:
+            instruction = f"Ô [{self._pending_text()}] ĐANG CHỜ QUÉT UHF RFID!"
         elif self.pending:
-            bad = ", ".join(sorted(self.pending, key=_sensor_sort_key))
-            instruction = f"🔓 Quét tem UHF để MƯỢN / TRẢ  •  Ô đỏ: {bad}"
+            instruction = f"Quét tem RFID để MƯỢN / TRẢ  •  Ô chờ quét: " \
+                          f"{', '.join(sorted(self.pending, key=_sensor_sort_key))}"
         else:
-            instruction = "🔓 Lấy thiết bị để MƯỢN / Đặt thiết bị vào ô để TRẢ, rồi quét UHF RFID"
+            instruction = "Lấy thiết bị để MƯỢN / đặt vào đúng ô để TRẢ, rồi quét RFID."
+        self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
+        self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
 
-        self.lbl_door_instruction = tk.Label(
-            text_frame, text=instruction, font=(FONT_FAMILY, 11, "bold"),
-            bg=bg, fg=WHITE, anchor="w", justify="left", wraplength=380
-        )
-        self.lbl_door_instruction.pack(fill=tk.X)
-
-        tk.Button(
-            content, text="✔ HOÀN TẤT", font=FONT_BOLD, bg="#1e293b", fg=WHITE,
-            relief=tk.FLAT, padx=12, pady=8, cursor="hand2", command=self.request_finish
-        ).pack(side=tk.RIGHT, padx=(8, 0))
-
-    # ================================================================ lưới thiết bị
+    # ================================================================ lưới thiết bị (Cabinet Layout)
     def _cell_state(self, item):
         """Một hàm duy nhất quyết định trạng thái hiển thị của ô (thứ tự ưu tiên xem CELL_STYLES)."""
         if self._processing_tag and item.get("id") == self._processing_tag:
@@ -1023,7 +1133,7 @@ class SmartCabinetApp:
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
 
     def _sensor_text(self, sensor):
-        """Góc trên ô: tên cảm biến + giá trị đã lọc. ■ có thiết bị, □ trống, ? chưa có tín hiệu."""
+        """Tên cảm biến + giá trị đã lọc. ■ có thiết bị, □ trống, ? chưa có tín hiệu."""
         if not sensor:
             return "–"
         value = self.sensor_state.get(sensor)
@@ -1033,28 +1143,72 @@ class SmartCabinetApp:
     def _paint_card(self, card):
         item = card["data"]
         state = self._cell_state(item)
-        bg, fg, border, status_text, blink, _ = CELL_STYLES[state]
+        status_text = CELL_STYLES[state]["sub"]
         if state == CELL_BORROWED:
             requester = str((item.get("raw_data") or {}).get("LENDING_Requester") or "").strip()
             if requester:
                 status_text = f"● {requester}"
-        sensor_text = self._sensor_text(item.get("sensor", ""))
-
-        sig = (state, status_text, sensor_text)
-        if card.get("sig") != sig:   # chỉ config widget khi thật sự đổi -> không giật màn hình
+        # Dòng phụ giữ như cũ: cảm biến + trạng thái (VD "S1 ■ ✓ Available")
+        sub = f"{self._sensor_text(item.get('sensor', ''))} {status_text}"
+        sig = (state, sub, item.get("name"))
+        if card.get("sig") != sig:   # chỉ vẽ lại khi thật sự đổi -> không giật màn hình
             card["sig"] = sig
-            card["blink"] = blink
-            card["border"] = border
-            card["frame"].config(bg=bg)
-            card["label"].config(bg=bg, fg=fg)
-            card["sub_label"].config(bg=bg, fg=fg, text=f"{sensor_text} {status_text}")
+            card["state"] = state
+            card["sub"] = sub
+            card["blink"] = CELL_STYLES[state]["blink"]
+            self._draw_cell(card)
         self._apply_border(card)
 
+    def _on_cell_configure(self, card, event):
+        if (event.width, event.height) != (card.get("w"), card.get("h")):
+            card["w"], card["h"] = event.width, event.height
+            self._draw_cell(card)
+            self._apply_border(card)
+
+    def _draw_cell(self, card):
+        """Ô bo góc: icon loại thiết bị + tên + chấm trạng thái góc phải (giống bản thiết kế)."""
+        cv, w, h = card["canvas"], card.get("w"), card.get("h")
+        if not w or not h or "state" not in card:
+            return   # chưa có kích thước -> <Configure> sẽ vẽ
+        style = CELL_STYLES[card["state"]]
+        fill, border, fg, dot = style["colors"]
+        cv.delete("all")
+        ui_icons.rrect(cv, 2, 2, w - 2, h - 2, 9, fill=fill, outline=border, width=2, tags="frame")
+
+        isz = max(14, min(h - 18, 22))
+        ix = 8 + isz / 2
+        ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
+
+        r = 4
+        cv.create_oval(w - 9 - 2 * r, 7, w - 9, 7 + 2 * r, fill=dot, outline=border if dot == fill else dot)
+
+        tx = ix + isz / 2 + 6
+        max_w = w - tx - 16
+        name = self._fit_text(card["data"].get("name", "N/A"), self._cell_font, max_w)
+        sub = card.get("sub", "")
+        if sub:
+            cv.create_text(tx, h / 2 - 7, text=name, anchor="w", font=self._cell_font, fill=fg)
+            cv.create_text(tx, h / 2 + 8, text=self._fit_text(sub, self._cell_sub_font, max_w + 12),
+                           anchor="w", font=self._cell_sub_font, fill=fg)
+        else:
+            cv.create_text(tx, h / 2, text=name, anchor="w", font=self._cell_font, fill=fg)
+
+    @staticmethod
+    def _fit_text(text, font, max_px):
+        text = str(text)
+        if max_px <= 0 or font.measure(text) <= max_px:
+            return text
+        while text and font.measure(text + "…") > max_px:
+            text = text[:-1]
+        return text + "…"
+
     def _apply_border(self, card):
-        color = card.get("border", IN_USE_BORDER)
+        if "state" not in card:
+            return
+        color = CELL_STYLES[card["state"]]["colors"][1]
         if card.get("blink") and not self._blink_on:
             color = BLINK_ALT_BORDER
-        card["frame"].config(highlightbackground=color, highlightcolor=color)
+        card["canvas"].itemconfig("frame", outline=color)
 
     def _blink_loop(self):
         """1 vòng after() chung cho mọi ô nhấp nháy (không tạo timer riêng từng ô)."""
@@ -1077,6 +1231,18 @@ class SmartCabinetApp:
             layers.setdefault(key, []).append(item)
         return [(name, sorted(its, key=lambda it: (_sensor_sort_key(it.get("sensor")), it.get("name", ""))))
                 for (_, name), its in sorted(layers.items())]
+
+    @staticmethod
+    def _layer_info(items):
+        """(loại thiết bị chủ đạo -> icon, tên nhóm) của 1 tầng. VD ('headset', 'Headset'), ('laptop', 'Laptop & Others')."""
+        kinds = [ui_icons.device_kind(it) for it in items]
+        if not kinds:
+            return "box", ui_icons.KIND_TITLES["box"]
+        kind, n = Counter(kinds).most_common(1)[0]   # hòa -> loại xuất hiện trước
+        title = ui_icons.KIND_TITLES.get(kind, "Equipment")
+        if n < len(kinds) * 0.75:
+            title = f"{title} & Others"
+        return kind, LAYER_TITLES.get(items[0].get("layer_no"), title)
 
     def _clear_grid(self):
         for widget in self.left_panel.winfo_children():
@@ -1108,8 +1274,8 @@ class SmartCabinetApp:
             self._clear_grid()
             msg = self.api_error_msg or self.api_warning_msg or "Tủ chưa có thiết bị"
             color = BORROW_FG if self.api_error_msg else NOTICE_TITLE_FG
-            tk.Label(self.left_panel, text=f"⚠️ {msg}", font=FONT_HEADER,
-                     fg=color, bg=BG_COLOR, wraplength=450).pack(expand=True)
+            tk.Label(self.left_panel, text=f"⚠ {msg}", font=FONT_HEADER,
+                     fg=color, bg=CARD_BG, wraplength=450).pack(expand=True)
         else:
             layers = self._ordered_layers(self.items_data)
             flat = [it for _, its in layers for it in its]
@@ -1133,185 +1299,445 @@ class SmartCabinetApp:
         self.update_summary()
 
     def _build_grid(self, layers):
-        """Mỗi tầng 1 khối: tên tầng bên trái, lưới GRID_COLUMNS cột bên phải (8 ô -> 2 hàng x 4)."""
+        """Mỗi tầng 1 khối: ô tên tầng (icon + LAYER n + nhóm) bên trái, lưới GRID_COLUMNS cột bên phải."""
         cols = max(1, GRID_COLUMNS)
-        for layer_name, items in layers:
-            layer_frame = tk.Frame(self.left_panel, bg=WHITE)
-            layer_frame.pack(fill=tk.X, pady=(0, 4))
-            # Tên tầng đặt dọc bên trái để tiết kiệm chiều cao ("LAYER 1" -> "LAYER\n1")
-            tk.Label(layer_frame, text=layer_name.replace(" ", "\n", 1), font=FONT_BOLD, fg=PRIMARY_BLUE,
-                     bg=WHITE, width=6, justify="center").pack(side=tk.LEFT, fill=tk.Y, padx=(4, 0))
+        for i, (layer_name, items) in enumerate(layers):
+            if i:
+                tk.Frame(self.left_panel, bg=DIVIDER, height=1).pack(fill=tk.X, pady=3)
+            row = tk.Frame(self.left_panel, bg=CARD_BG)
+            row.pack(fill=tk.X)
 
-            grid_f = tk.Frame(layer_frame, bg=WHITE)
-            grid_f.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6), pady=3)
+            kind, subtitle = self._layer_info(items)
+            tile = tk.Frame(row, bg=LAYER_TILE_BG, width=84)
+            tile.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6), pady=2)
+            tile.pack_propagate(False)
+            inner = tk.Frame(tile, bg=LAYER_TILE_BG)
+            inner.place(relx=0.5, rely=0.5, anchor="center")
+            icon = tk.Canvas(inner, width=34, height=30, bg=LAYER_TILE_BG, highlightthickness=0)
+            icon.pack()
+            ui_icons.draw_device(icon, kind, 17, 15, 28, LAYER_TILE_FG, LAYER_TILE_BG)
+            tk.Label(inner, text=layer_name, font=(FONT_FAMILY, 10, "bold"),
+                     bg=LAYER_TILE_BG, fg=LAYER_TILE_FG).pack()
+            tk.Label(inner, text=subtitle, font=(FONT_FAMILY, 8), bg=LAYER_TILE_BG, fg=TEXT_LIGHT,
+                     wraplength=80, justify="center").pack()
+
+            grid_f = tk.Frame(row, bg=CARD_BG)
+            grid_f.pack(side=tk.LEFT, fill=tk.X, expand=True)
             for c in range(cols):
                 grid_f.columnconfigure(c, weight=1, uniform="cell")
-
             for idx, item in enumerate(items):
                 r, c = divmod(idx, cols)
-                # Viền dày bằng highlight (đổi màu được, nhấp nháy được); chiều cao cố định
-                box = tk.Frame(grid_f, height=CELL_HEIGHT, highlightthickness=3, bd=0)
-                box.grid(row=r, column=c, padx=2, pady=2, sticky="nsew")
-                box.pack_propagate(False)
-                # Dòng 1: mã thiết bị. Dòng 2: cảm biến + trạng thái (VD "S1 ■  ✓ Available")
-                lbl = tk.Label(box, text=item.get("name", "N/A"), font=(FONT_FAMILY, 9, "bold"))
-                lbl.pack(fill=tk.X, pady=(1, 0))
-                sub_lbl = tk.Label(box, text="", font=(FONT_FAMILY, 7, "bold"))
-                sub_lbl.pack(fill=tk.X)
-
-                card = {"frame": box, "label": lbl, "sub_label": sub_lbl, "data": item}
+                cv = tk.Canvas(grid_f, width=60, height=CELL_HEIGHT, bg=CARD_BG, highlightthickness=0)
+                cv.grid(row=r, column=c, padx=2, pady=2, sticky="nsew")
+                card = {"canvas": cv, "data": item, "kind": ui_icons.device_kind(item)}
+                cv.bind("<Configure>", lambda e, cd=card: self._on_cell_configure(cd, e))
                 self._card_list.append(card)
         self._index_cards()
 
-    # ================================================================ danh sách mượn (phải)
-    def create_borrowing_list(self):
+    # ================================================================ khung chung
+    @staticmethod
+    def _card(parent):
+        return tk.Frame(parent, bg=CARD_BG, highlightthickness=1,
+                        highlightbackground=CARD_BORDER, highlightcolor=CARD_BORDER)
+
+    @staticmethod
+    def _legend_item(parent, color, border, text):
+        f = tk.Frame(parent, bg=CARD_BG)
+        cv = tk.Canvas(f, width=14, height=14, bg=CARD_BG, highlightthickness=0)
+        cv.pack(side=tk.LEFT)
+        cv.create_oval(1, 1, 13, 13, fill=color, outline=border, width=2)
+        tk.Label(f, text=text, font=(FONT_FAMILY, 8), bg=CARD_BG, fg=TEXT_MAIN).pack(side=tk.LEFT, padx=(4, 0))
+        return f
+
+    def create_layout_card(self, parent):
+        card = self._card(parent)
+        card.pack(fill=tk.BOTH, expand=True)
+
+        head = tk.Frame(card, bg=CARD_BG)
+        head.pack(fill=tk.X, padx=12, pady=(8, 6))
+        logo = tk.Canvas(head, width=30, height=30, bg=CARD_BG, highlightthickness=0)
+        logo.pack(side=tk.LEFT, anchor="n", pady=(2, 0))
+        ui_icons.draw_logo(logo, 15, 15, 28)
+        titles = tk.Frame(head, bg=CARD_BG)
+        titles.pack(side=tk.LEFT, padx=(8, 0))
+        tk.Label(titles, text="Cabinet Layout", font=FONT_CARD_TITLE, bg=CARD_BG, fg=PRIMARY_BLUE).pack(anchor="w")
+        self.lbl_layout_subtitle = tk.Label(titles, text="Real-time device status", font=(FONT_FAMILY, 8),
+                                            bg=CARD_BG, fg=ACCENT_BLUE)
+        self.lbl_layout_subtitle.pack(anchor="w")
+
+        # Chú thích đủ 6 trạng thái (lấy thẳng từ CELL_STYLES -> luôn khớp màu ô), 2 hàng x 3
+        legend = tk.Frame(head, bg=CARD_BG)
+        legend.pack(side=tk.RIGHT)
+        for i, state in enumerate(LEGEND_ORDER):
+            style = CELL_STYLES[state]
+            r, c = divmod(i, 3)
+            self._legend_item(legend, style["colors"][0], style["colors"][1], style["legend"]).grid(
+                row=r, column=c, sticky="w", padx=(10, 0), pady=1)
+
+        self.left_panel = tk.Frame(card, bg=CARD_BG)
+        self.left_panel.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
+
+    def _card_head(self, card, badge, title, right_text=None):
+        head = tk.Frame(card, bg=CARD_BG)
+        head.pack(fill=tk.X, padx=10, pady=(8, 6))
+        cv = tk.Canvas(head, width=28, height=28, bg=CARD_BG, highlightthickness=0)
+        cv.pack(side=tk.LEFT)
+        ui_icons.draw_badge(cv, badge, 14, 14, 26, PRIMARY_BLUE)
+        tk.Label(head, text=title, font=FONT_CARD_TITLE, bg=CARD_BG, fg=TEXT_MAIN).pack(side=tk.LEFT, padx=(8, 0))
+        if right_text:
+            tk.Label(head, text=right_text, font=(FONT_FAMILY, 8), bg=CARD_BG,
+                     fg=TEXT_LIGHT).pack(side=tk.RIGHT, anchor="s")
+        return head
+
+    # ================================================================ Overview (phải, trên)
+    def create_overview(self, parent):
+        card = self._card(parent)
+        card.pack(fill=tk.X)
+        self._card_head(card, "info", "Overview", "Device status summary")
+
+        tiles = tk.Frame(card, bg=CARD_BG)
+        tiles.pack(fill=tk.X, padx=8, pady=(0, 10))
+        self.summary_vars = {}
+        for i, (key, title, colors, icon) in enumerate((
+            ("Total", "TOTAL", STAT_TOTAL, "total"),
+            ("Available", "AVAILABLE", STAT_AVAILABLE, "available"),
+            ("Borrowed", "BORROWED", STAT_BORROWED, "borrowed"),
+            ("Overdue", "OVERDUE", STAT_OVERDUE, "overdue"),
+        )):
+            bg, title_fg, num_fg, icon_fg = colors
+            tiles.columnconfigure(i, weight=1, uniform="stat")
+            tile = tk.Frame(tiles, bg=bg, height=66)
+            tile.grid(row=0, column=i, sticky="nsew", padx=3)
+            tile.pack_propagate(False)
+            tk.Label(tile, text=title, font=(FONT_FAMILY, 8, "bold"), bg=bg, fg=title_fg).pack(anchor="w", padx=6,
+                                                                                                pady=(6, 0))
+            bottom = tk.Frame(tile, bg=bg)
+            bottom.pack(fill=tk.X, padx=(6, 4))
+            self.summary_vars[key] = tk.StringVar(value="0")
+            tk.Label(bottom, textvariable=self.summary_vars[key], font=(FONT_FAMILY, 20, "bold"),
+                     bg=bg, fg=num_fg).pack(side=tk.LEFT)
+            cv = tk.Canvas(bottom, width=26, height=26, bg=bg, highlightthickness=0)
+            cv.pack(side=tk.RIGHT)
+            ui_icons.draw_stat_icon(cv, icon, 13, 13, 22, icon_fg, bg)
+
+    def update_summary(self):
+        if not self.summary_vars:
+            return
+        self.summary_vars["Total"].set(str(len(self.items_data)))
+        self.summary_vars["Available"].set(str(sum(1 for i in self.items_data if i.get("status") == "available")))
+        self.summary_vars["Borrowed"].set(str(sum(1 for i in self.items_data if i.get("status") == "borrowed")))
+        self.summary_vars["Overdue"].set(str(sum(1 for r in self._lending_rows() if r["overdue"])))
+
+    # ================================================================ danh sách mượn (phải, giữa)
+    def _lending_rows(self):
+        """Bản ghi đang mượn đã chuẩn hóa; quá hạn lên đầu, rồi mới mượn trước."""
+        now = datetime.now()
+        rows = []
+        for rec in self.lending_data:
+            borrow = _parse_dt(rec.get("LENDING_requestDate"))
+            due = _due_time(rec, borrow)
+            rows.append({
+                "device": str(rec.get("controlNo") or rec.get("NameOf_Equipment") or "N/A"),
+                "employee": _employee_name(rec),
+                "dept": str(rec.get("LENDING_requestDept") or "N/A"),
+                "borrow": borrow,
+                "borrow_text": _fmt_dt(borrow) or _fmt_time(rec.get("LENDING_requestDate")) or "-",
+                "due_text": _fmt_dt(due) or "-",
+                "overdue": due is not None and now > due,
+            })
+        rows.sort(key=lambda r: (not r["overdue"], -(r["borrow"].timestamp() if r["borrow"] else 0)))
+        return rows
+
+    def create_borrowing_list(self, parent):
         """Dựng khung 1 lần; dữ liệu cập nhật qua update_borrowing_list()."""
-        self.lbl_lending_title = tk.Label(self.right_panel, text="", font=FONT_HEADER, bg=WHITE, fg=PRIMARY_BLUE)
-        self.lbl_lending_title.pack(anchor="w", padx=10, pady=(10, 4))
+        card = self._card(parent)
+        card.pack(fill=tk.BOTH, expand=True, pady=8)
+        head = self._card_head(card, "list", "Current Borrowing List")
+        self.lbl_view_all = tk.Label(head, text="View All  →", font=(FONT_FAMILY, 9, "underline"),
+                                     bg=CARD_BG, fg=ACCENT_BLUE, cursor="hand2")
+        self.lbl_view_all.pack(side=tk.RIGHT)
+        self.lbl_view_all.bind("<Button-1>", lambda e: self.show_all_borrowings())
 
-        self.lbl_lending_warning = tk.Label(self.right_panel, text="", font=(FONT_FAMILY, 9, "bold"),
-                                            bg=WHITE, fg=NOTICE_TITLE_FG, wraplength=390, justify="left")
+        self.lbl_lending_warning = tk.Label(card, text="", font=(FONT_FAMILY, 8, "bold"),
+                                            bg=CARD_BG, fg=NOTICE_TITLE_FG, wraplength=RIGHT_PANEL_WIDTH - 30,
+                                            justify="left")
+        self._table_frame = tk.Frame(card, bg=CARD_BG)
+        self._table_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
+        self._table_row(self._table_frame, [c[0] for c in LIST_COLUMNS], bg=CARD_BG,
+                        font=self._table_head_font, fg=TEXT_MAIN, height=22)
+        tk.Frame(self._table_frame, bg=DIVIDER, height=1).pack(fill=tk.X)
+        self._list_body = tk.Frame(self._table_frame, bg=CARD_BG)
+        self._list_body.pack(fill=tk.BOTH, expand=True)
 
-        self._tree_frame = tk.Frame(self.right_panel, bg=WHITE)
-        self._tree_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
-
-        columns = ("#", "Employee", "Dept", "Device", "Borrow Time")
-        self.tree = ttk.Treeview(self._tree_frame, columns=columns, show="headings")
-        scroll = ttk.Scrollbar(self._tree_frame, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-
-        for col, text, width, anchor in (
-            ("#", "#", 30, "center"),
-            ("Employee", "Employee", 85, "w"),
-            ("Dept", "Dept", 95, "w"),
-            ("Device", "Device", 85, "center"),
-            ("Borrow Time", "Time", 90, "w"),
-        ):
-            self.tree.heading(col, text=text)
-            self.tree.column(col, width=width, anchor=anchor)
-
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.update_borrowing_list()
+    def _table_row(self, parent, values, bg, font, fg, height=24, status=None):
+        """1 dòng bảng: mỗi cột là 1 khung cố định chiều rộng -> các dòng luôn thẳng cột."""
+        row = tk.Frame(parent, bg=bg)
+        row.pack(fill=tk.X)
+        for (name, width, anchor), value in zip(LIST_COLUMNS, values):
+            cell = tk.Frame(row, bg=bg, width=width, height=height)
+            cell.pack(side=tk.LEFT)
+            cell.pack_propagate(False)
+            if name == "Status" and status is not None:
+                overdue = status
+                cv = tk.Canvas(cell, width=14, height=14, bg=bg, highlightthickness=0)
+                cv.pack(side=tk.LEFT, padx=(0, 2))
+                if overdue:
+                    cv.create_polygon(7, 1, 13, 12, 1, 12, fill=STATUS_BAD, outline=STATUS_BAD)
+                    cv.create_line(7, 5, 7, 9, fill=WHITE)
+                else:
+                    cv.create_oval(2, 2, 12, 12, fill=STATUS_OK, outline=STATUS_OK)
+                tk.Label(cell, text=value, font=self._table_small_font, bg=bg,
+                         fg=OVERDUE_ROW_FG if overdue else TEXT_MAIN).pack(side=tk.LEFT)
+            else:
+                f = self._table_small_font if name in TIME_COLUMNS or font is self._table_head_font else font
+                text = self._fit_text(value, f, width - 3)
+                tk.Label(cell, text=text, font=f, bg=bg, fg=fg, anchor=anchor, padx=0).pack(fill=tk.BOTH, expand=True)
+        return row
 
     def update_borrowing_list(self):
-        self.lbl_lending_title.config(text=f"Current Borrowing List ({self.selected_cabinet})")
-
         warning = self.api_warning_msg if self.items_data else ""
         if warning:
-            self.lbl_lending_warning.config(text=f"⚠️ {warning}")
+            self.lbl_lending_warning.config(text=f"⚠ {warning}")
             if not self.lbl_lending_warning.winfo_ismapped():
-                self.lbl_lending_warning.pack(anchor="w", padx=10, before=self._tree_frame)
+                self.lbl_lending_warning.pack(anchor="w", padx=10, before=self._table_frame)
         else:
             self.lbl_lending_warning.pack_forget()
 
-        self.tree.delete(*self.tree.get_children())
-        for idx, rec in enumerate(self.lending_data, start=1):
-            self.tree.insert("", tk.END, values=(
-                idx,
-                rec.get("LENDING_Requester") or "N/A",
-                rec.get("LENDING_requestDept") or "N/A",
-                rec.get("controlNo") or rec.get("NameOf_Equipment") or "N/A",
-                _fmt_time(rec.get("LENDING_requestDate")),
-            ))
+        for w in self._list_body.winfo_children():
+            w.destroy()
+        rows = self._lending_rows()
+        if not rows:
+            tk.Label(self._list_body, text="Không có thiết bị nào đang được mượn.", font=(FONT_FAMILY, 9),
+                     bg=CARD_BG, fg=TEXT_LIGHT).pack(pady=14)
+            return
 
-    # ================================================================ header / bottom
-    def create_header(self):
-        header_frame = tk.Frame(self.main_container, bg=WHITE, height=70)
-        header_frame.pack(fill=tk.X)
-        header_frame.pack_propagate(False)
+        font = self._table_font
+        for idx, r in enumerate(rows[:BORROW_LIST_ROWS], start=1):
+            bg = OVERDUE_ROW_BG if r["overdue"] else CARD_BG
+            values = (idx, r["device"], _short_name(r["employee"]), r["dept"],
+                      r["borrow_text"], r["due_text"], "Overdue" if r["overdue"] else "On time")
+            row = self._table_row(self._list_body, values, bg=bg, font=font,
+                                  fg=OVERDUE_ROW_FG if r["overdue"] else TEXT_MAIN, status=r["overdue"])
+            if not r["overdue"]:
+                tk.Frame(self._list_body, bg=DIVIDER, height=1).pack(fill=tk.X, after=row)
+        if len(rows) > BORROW_LIST_ROWS:
+            more = tk.Label(self._list_body, text=f"+ {len(rows) - BORROW_LIST_ROWS} thiết bị khác — bấm View All",
+                            font=(FONT_FAMILY, 8, "italic"), bg=CARD_BG, fg=ACCENT_BLUE, cursor="hand2")
+            more.pack(anchor="w", padx=6, pady=(3, 0))
+            more.bind("<Button-1>", lambda e: self.show_all_borrowings())
 
-        title_frame = tk.Frame(header_frame, bg=WHITE)
-        title_frame.pack(side=tk.LEFT, padx=12, pady=8)
-        tk.Label(title_frame, text="SMART CABINET", font=FONT_TITLE, fg=PRIMARY_BLUE, bg=WHITE).pack(anchor="w")
-        self.lbl_cabinet_subtitle = tk.Label(
-            title_frame, text=f"Cabinet: {self.selected_cabinet}  |  Auto Borrow / Return",
-            font=(FONT_FAMILY, 8), fg=TEXT_LIGHT, bg=WHITE
-        )
-        self.lbl_cabinet_subtitle.pack(anchor="w")
+    # ================================================================ cửa sổ nổi (View All / Settings)
+    def _open_overlay(self, kind, title, width, height):
+        self._close_overlay()
+        frame = tk.Frame(self.root, bg=CARD_BG, highlightthickness=2,
+                         highlightbackground=PRIMARY_BLUE, highlightcolor=PRIMARY_BLUE)
+        frame.place(relx=0.5, rely=0.5, anchor="center", width=width, height=height)
+        head = tk.Frame(frame, bg=CARD_BG)
+        head.pack(fill=tk.X, padx=14, pady=(10, 6))
+        tk.Label(head, text=title, font=FONT_CARD_TITLE, bg=CARD_BG, fg=PRIMARY_BLUE).pack(side=tk.LEFT)
+        tk.Button(head, text="✕  ĐÓNG", font=FONT_BOLD, bg=CANCEL_BTN_BG, fg=WHITE, bd=0, relief=tk.FLAT,
+                  activebackground=TEXT_LIGHT, activeforeground=WHITE, padx=10, pady=4, cursor="hand2",
+                  command=self._close_overlay).pack(side=tk.RIGHT)
+        body = tk.Frame(frame, bg=CARD_BG)
+        body.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 12))
+        frame.lift()
+        self._overlay, self._overlay_kind = frame, kind
+        self._overlay_timer = self.root.after(OVERLAY_TIMEOUT_MS, self._close_overlay)
+        return body
 
-        stats_frame = tk.Frame(header_frame, bg=WHITE)
-        stats_frame.pack(side=tk.LEFT, padx=8, fill=tk.Y, pady=5)
-        self.summary_vars = {k: tk.StringVar(value="0") for k in ("Total", "Available", "Borrowed", "Pending")}
-        self.create_stat_box(stats_frame, "Total", "#e2e8f0", PRIMARY_BLUE, self.summary_vars["Total"])
-        self.create_stat_box(stats_frame, "Available", AVAIL_BG, AVAIL_FG, self.summary_vars["Available"])
-        self.create_stat_box(stats_frame, "In Use", "#e2e8f0", "#475569", self.summary_vars["Borrowed"])
-        self.create_stat_box(stats_frame, "Pending", BORROW_BG, BORROW_FG, self.summary_vars["Pending"])
+    def _close_overlay(self):
+        if self._overlay_timer is not None:
+            try:
+                self.root.after_cancel(self._overlay_timer)
+            except Exception:
+                pass
+            self._overlay_timer = None
+        if self._overlay is not None:
+            self._overlay.destroy()
+        self._overlay = self._overlay_kind = None
+        self.btn_refresh = None
+        self._settings_status = None
 
+    def show_all_borrowings(self):
+        body = self._open_overlay("borrowings", "Current Borrowing List", 900, 470)
+        frame = tk.Frame(body, bg=CARD_BG)
+        frame.pack(fill=tk.BOTH, expand=True)
+        cols = [c[0] for c in LIST_COLUMNS]
+        tree = ttk.Treeview(frame, columns=cols, show="headings")
+        scroll = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        for name, width, anchor in LIST_COLUMNS:
+            tree.heading(name, text=name)
+            tree.column(name, width=int(width * 2.2), anchor="center" if anchor == "center" else "w")
+        tree.tag_configure("overdue", background=OVERDUE_ROW_BG, foreground=OVERDUE_ROW_FG)
+        for idx, r in enumerate(self._lending_rows(), start=1):
+            tree.insert("", tk.END, tags=("overdue",) if r["overdue"] else (), values=(
+                idx, r["device"], r["employee"], r["dept"], r["borrow_text"], r["due_text"],
+                "⚠ Overdue" if r["overdue"] else "● On time"))
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    def show_settings(self):
+        body = self._open_overlay("settings", "Settings", 470, 330)
+        self._settings_status = tk.Frame(body, bg=CARD_BG)
+        self._settings_status.pack(fill=tk.BOTH, expand=True)
+        self._render_settings_status()
+
+        btns = tk.Frame(body, bg=CARD_BG)
+        btns.pack(fill=tk.X, side=tk.BOTTOM, pady=(8, 0))
+        btn_style = dict(font=FONT_BOLD, fg=WHITE, bd=0, relief=tk.FLAT, padx=10, pady=8, cursor="hand2",
+                         activeforeground=WHITE)
+        self.btn_refresh = tk.Button(btns, text="↻ LÀM MỚI", bg=REFRESH_BG, activebackground=ACCENT_BLUE,
+                                     command=self._on_refresh_clicked, **btn_style)
+        self.btn_refresh.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        self._sync_refresh_btn()
+        if len([c for c in self.cabinets_list if c.get("Cabinet")]) > 1 \
+                and self.workflow_state != self.STATE_DOOR_OPEN:
+            tk.Button(btns, text="ĐỔI TỦ", bg=CABINET_BTN_BG, activebackground="#4338ca",
+                      command=self._on_change_cabinet, **btn_style).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
         if SHOW_EXIT_BUTTON or DEBUG_MODE:
-            tk.Button(header_frame, text="✖ EXIT", font=FONT_BOLD, bg=EXIT_BG, fg=WHITE,
-                      relief=tk.FLAT, padx=12, pady=6, cursor="hand2",
-                      command=self.exit_app).pack(side=tk.RIGHT, padx=(6, 12))
+            tk.Button(btns, text="✖ THOÁT", bg=EXIT_BG, activebackground=BORROW_FG,
+                      command=self.exit_app, **btn_style).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
-        self.btn_refresh = tk.Button(
-            header_frame, text="↻ REFRESH", font=FONT_BOLD, bg=REFRESH_BG, fg=WHITE,
-            relief=tk.FLAT, padx=10, pady=6, cursor="hand2", command=self._on_refresh_clicked
+    def _on_change_cabinet(self):
+        self._close_overlay()
+        if self.workflow_state != self.STATE_DOOR_OPEN:
+            self.workflow_state = self.STATE_SELECT_CABINET
+            self.render_action_panel()
+
+    def _render_settings_status(self):
+        frame = self._settings_status
+        if frame is None or not frame.winfo_exists():
+            return
+        for w in frame.winfo_children():
+            w.destroy()
+
+        def ok(flag, on="Online", off="Offline"):
+            return (STATUS_OK, on) if flag else (STATUS_BAD, off)
+
+        door = {None: (TEXT_LIGHT, "Chưa rõ"), True: (STATUS_WARN, "Đang mở"), False: (STATUS_OK, "Đã đóng")}
+        user = self.current_user or {}
+        rows = (
+            ("Đầu đọc UHF RFID", *ok(self.rfid_connected)),
+            ("Đầu đọc thẻ (Wiegand)", *ok(self.wiegand_connected)),
+            ("Arduino Mega", *ok(self.arduino_connected)),
+            ("Cửa tủ", *door[self.door_open]),
+            ("Server API", *ok(self.api_connected, "Connected", "Disconnected")),
+            ("Tủ đang chọn", ACCENT_BLUE, self.selected_cabinet),
+            ("Phiên hiện tại", ACCENT_BLUE, f"{user.get('code')} - {user.get('name')}" if user else "Không có"),
         )
-        self.btn_refresh.pack(side=tk.RIGHT, padx=4)
+        for label, color, value in rows:
+            row = tk.Frame(frame, bg=CARD_BG)
+            row.pack(fill=tk.X, pady=3)
+            tk.Label(row, text=label, font=FONT_MAIN, bg=CARD_BG, fg=TEXT_LIGHT).pack(side=tk.LEFT)
+            tk.Label(row, text=value, font=FONT_BOLD, bg=CARD_BG, fg=TEXT_MAIN).pack(side=tk.RIGHT)
+            cv = tk.Canvas(row, width=12, height=12, bg=CARD_BG, highlightthickness=0)
+            cv.pack(side=tk.RIGHT, padx=(0, 6))
+            cv.create_oval(1, 1, 11, 11, fill=color, outline=color)
 
-        self.clock_lbl = tk.Label(header_frame, text="", font=FONT_BOLD, bg=WHITE, fg=TEXT_MAIN, justify="right")
-        self.clock_lbl.pack(side=tk.RIGHT, padx=8)
-        self.update_clock()
+    def _sync_refresh_btn(self):
+        if self.btn_refresh is not None and self.btn_refresh.winfo_exists():
+            if self.loading:
+                self.btn_refresh.config(text="↻ ĐANG TẢI...", state=tk.DISABLED)
+            else:
+                self.btn_refresh.config(text="↻ LÀM MỚI", state=tk.NORMAL)
+
+    # ================================================================ header / footer
+    def create_header(self):
+        self.header = tk.Canvas(self.root, height=HEADER_HEIGHT, bg=HEADER_BG_TOP, highlightthickness=0)
+        self.header.pack(fill=tk.X, side=tk.TOP)
+        self.header.bind("<Configure>", self._draw_header)
+        self.header.tag_bind("settings", "<Button-1>", lambda e: self.show_settings())
+
+    def _draw_header(self, event=None):
+        c = self.header
+        w, h = c.winfo_width(), HEADER_HEIGHT
+        if w < 50:
+            return
+        c.delete("all")
+        # Nền gradient ngang navy (đậm trái -> sáng hơn phải)
+        steps = 32
+        for i in range(steps):
+            x0, x1 = w * i / steps, w * (i + 1) / steps + 1
+            col = _blend(HEADER_BG_TOP, HEADER_BG_BOTTOM, i / (steps - 1))
+            c.create_rectangle(x0, 0, x1, h, fill=col, outline=col)
+
+        mid = h / 2
+        ui_icons.draw_logo(c, 34, mid, 42)
+        c.create_text(66, mid - 8, text="SMART CABINET", anchor="w", font=FONT_TITLE, fill=HEADER_FG)
+        c.create_text(67, mid + 14, text="INTELLIGENT EQUIPMENT MANAGEMENT", anchor="w",
+                      font=(FONT_FAMILY, 7, "bold"), fill=HEADER_FG)
+
+        # Phải -> trái: Settings | trạng thái hệ thống | ngày giờ
+        sx = w - 44
+        c.create_rectangle(sx - 34, 0, w, h, fill="", outline="", tags="settings")
+        ui_icons.draw_gear(c, sx, mid - 8, 22, HEADER_FG, _blend(HEADER_BG_TOP, HEADER_BG_BOTTOM, 1),
+                           tags="settings")
+        c.create_text(sx, mid + 14, text="Settings", font=(FONT_FAMILY, 8), fill=HEADER_FG, tags="settings")
+        c.create_line(sx - 40, 10, sx - 40, h - 10, fill=HEADER_DIVIDER)
+
+        st_x = sx - 40 - 200
+        ui_icons.draw_status_dot(c, st_x + 10, mid, 18, STATUS_OK, "#bbf7d0")
+        c.create_text(st_x + 28, mid - 8, text="", anchor="w", font=(FONT_FAMILY, 11, "bold"),
+                      fill=STATUS_OK, tags="st_title")
+        c.create_text(st_x + 28, mid + 11, text="", anchor="w", font=(FONT_FAMILY, 8),
+                      fill=HEADER_FG_MUTED, tags="st_sub")
+        c.create_line(st_x - 14, 10, st_x - 14, h - 10, fill=HEADER_DIVIDER)
+
+        ck_x = st_x - 14 - 168
+        ui_icons.draw_calendar(c, ck_x + 12, mid, 22, HEADER_FG)
+        c.create_text(ck_x + 32, mid - 10, text="", anchor="w", font=(FONT_FAMILY, 8),
+                      fill=HEADER_FG_MUTED, tags="clk_date")
+        c.create_text(ck_x + 32, mid + 8, text="", anchor="w", font=(FONT_FAMILY, 14, "bold"),
+                      fill=HEADER_FG, tags="clk_time")
+        c.create_line(ck_x - 16, 10, ck_x - 16, h - 10, fill=HEADER_DIVIDER)
+
+        self._apply_header_status()
+        self._apply_clock()
+
+    def _apply_header_status(self):
+        if not self._status_view:
+            return
+        level, title, sub = self._status_view
+        dot, ring, text = {
+            "ok": (STATUS_OK, "#bbf7d0", "#4ade80"),
+            "warn": (STATUS_WARN, "#fde68a", "#fbbf24"),
+            "bad": (STATUS_BAD, "#fecaca", "#f87171"),
+        }[level]
+        c = self.header
+        c.itemconfig("dot", fill=dot, outline=dot)
+        c.itemconfig("dot_ring", fill=ring, outline=ring)
+        c.itemconfig("st_title", text=title, fill=text)
+        c.itemconfig("st_sub", text=sub)
+
+    def create_footer(self):
+        footer = tk.Frame(self.root, bg=BG_COLOR, height=FOOTER_HEIGHT)
+        footer.pack(fill=tk.X, side=tk.BOTTOM)
+        footer.pack_propagate(False)
+        tk.Frame(footer, bg=DIVIDER, height=1).pack(fill=tk.X, side=tk.TOP, padx=10)
+        font = (FONT_FAMILY, 7)
+        tk.Label(footer, text="   |   ".join(FOOTER_LEFT), font=font, bg=BG_COLOR,
+                 fg=TEXT_LIGHT).pack(side=tk.LEFT, padx=14)
+        tk.Label(footer, text=f"Version {APP_VERSION}   |   {FACTORY_NAME}   |   {FOOTER_SLOGAN}", font=font,
+                 bg=BG_COLOR, fg=TEXT_LIGHT).pack(side=tk.RIGHT, padx=14)
 
     def _on_refresh_clicked(self):
         # Không bao giờ reset phiên đang mở; ngoài phiên thì quay về màn chờ như cũ
         self.refresh_api_data(reset_state=self.workflow_state != self.STATE_DOOR_OPEN)
 
-    def create_stat_box(self, parent, title, bg_color, fg_color, var):
-        frame = tk.Frame(parent, bg=bg_color, width=64)
-        frame.pack(side=tk.LEFT, fill=tk.Y, padx=3)
-        frame.pack_propagate(False)
-        tk.Label(frame, text=title, font=(FONT_FAMILY, 8), bg=bg_color, fg=TEXT_LIGHT).pack(pady=(5, 0))
-        tk.Label(frame, textvariable=var, font=(FONT_FAMILY, 15, "bold"), bg=bg_color, fg=fg_color).pack()
-
-    def create_bottom_panel(self):
-        bottom_frame = tk.Frame(self.main_container, bg=BG_COLOR, height=96)
-        bottom_frame.pack(fill=tk.X, side=tk.BOTTOM)
-        bottom_frame.pack_propagate(False)
-
-        status_frame = tk.Frame(bottom_frame, bg=WHITE, width=230)
-        status_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
-        status_frame.pack_propagate(False)
-        tk.Label(status_frame, text="⚙ System Status", font=FONT_BOLD, bg=WHITE, fg=PRIMARY_BLUE).pack(anchor="w", padx=10, pady=(4, 2))
-
-        self.lbl_rfid_status = tk.Label(status_frame, text="🔴 RFID Reader: Checking...", font=(FONT_FAMILY, 8, "bold"), bg=WHITE, fg=TEXT_LIGHT)
-        self.lbl_rfid_status.pack(anchor="w", padx=14)
-        self.lbl_door_status = tk.Label(status_frame, text="⚪ Door: Unknown | Mega: Checking", font=(FONT_FAMILY, 8, "bold"), bg=WHITE, fg=TEXT_LIGHT)
-        self.lbl_door_status.pack(anchor="w", padx=14)
-        self.lbl_api_status = tk.Label(status_frame, text="🟡 Server API: Connecting...", font=(FONT_FAMILY, 8, "bold"), bg=WHITE, fg=NOTICE_TITLE_FG)
-        self.lbl_api_status.pack(anchor="w", padx=14)
-
-        notice_frame = tk.Frame(bottom_frame, bg=NOTICE_BG, width=230,
-                                highlightbackground=NOTICE_BORDER, highlightthickness=2)
-        notice_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(10, 0))
-        notice_frame.pack_propagate(False)
-        tk.Label(notice_frame, text="CHÚ THÍCH MÀU Ô", font=(FONT_FAMILY, 9, "bold"),
-                 bg=NOTICE_BG, fg=NOTICE_TITLE_FG).pack(anchor="w", padx=8, pady=(4, 1))
-        legend = tk.Frame(notice_frame, bg=NOTICE_BG)
-        legend.pack(fill=tk.BOTH, expand=True, padx=6)
-        for c in range(2):
-            legend.columnconfigure(c, weight=1, uniform="legend")
-        for i, state in enumerate(LEGEND_ORDER):   # lấy thẳng từ CELL_STYLES -> chú thích luôn khớp màu ô
-            bg, _, border, _, _, text = CELL_STYLES[state]
-            r, c = divmod(i, 2)
-            row = tk.Frame(legend, bg=NOTICE_BG)
-            row.grid(row=r, column=c, sticky="w", pady=1)
-            tk.Frame(row, bg=bg, width=14, height=12, highlightthickness=1,
-                     highlightbackground=border).pack(side=tk.LEFT, padx=(0, 4))
-            tk.Label(row, text=text, font=(FONT_FAMILY, 8), bg=NOTICE_BG, fg=NOTICE_TEXT_FG).pack(side=tk.LEFT)
-
-        self.action_panel = tk.Frame(bottom_frame, bg=WHITE)
-        self.action_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.render_action_panel()
-
-    def update_summary(self):
-        self.summary_vars["Total"].set(str(len(self.items_data)))
-        self.summary_vars["Available"].set(str(sum(1 for i in self.items_data if i.get("status") == "available")))
-        self.summary_vars["Borrowed"].set(str(sum(1 for i in self.items_data if i.get("status") == "borrowed")))
-        self.summary_vars["Pending"].set(str(len(self.pending) + len(self.anomalies)))
+    def _apply_clock(self):
+        now = datetime.now()
+        self.header.itemconfig("clk_date", text=now.strftime("%b %d, %Y  •  %a"))
+        self.header.itemconfig("clk_time", text=now.strftime("%H:%M:%S"))
 
     def update_clock(self):
-        self.clock_lbl.config(text=datetime.now().strftime("%b %d, %Y\n%H:%M:%S\n%a"))
+        self._apply_clock()
+        minute = datetime.now().strftime("%Y%m%d%H%M")
+        if minute != self._last_minute:   # mỗi phút tính lại quá hạn
+            if self._last_minute is not None:
+                self.update_borrowing_list()
+                self.update_summary()
+            self._last_minute = minute
         self.root.after(1000, self.update_clock)
 
     # ================================================================ phím (chỉ khi DEBUG)

@@ -1,0 +1,235 @@
+"""
+Icon vẽ bằng tk.Canvas (không phụ thuộc font emoji -> hiển thị giống nhau trên Raspberry Pi và Windows).
+
+Mọi hàm vẽ nhận (canvas, cx, cy, size, color, bg) và vẽ trong ô vuông size x size có tâm (cx, cy).
+"""
+import math
+
+# Loại thiết bị -> (từ khóa nhận diện, tên nhóm hiển thị ở ô tầng)
+DEVICE_KINDS = (
+    ("headset", ("headset", "headphone", "tai nghe"), "Headset"),
+    ("mouse", ("multi", "mouse", "chuột", "chuot"), "Multi (Mouse)"),
+    ("network", ("passive", "network", "switch", "hub", "lan", "router"), "Passive / Network"),
+    ("laptop", ("laptop", "notebook", "máy tính", "may tinh", "pc"), "Laptop"),
+    ("phone", ("handy", "phone", "điện thoại", "dien thoai", "mobile"), "Handy"),
+    ("speaker", ("speaker", "loa"), "Speaker"),
+    ("socket", ("socket", "ổ cắm", "o cam", "adapter", "plug"), "Socket"),
+)
+KIND_TITLES = {kind: title for kind, _, title in DEVICE_KINDS}
+KIND_TITLES["box"] = "Equipment"
+
+
+def device_kind(item):
+    """Đoán loại thiết bị từ tên / mã / Category để chọn icon."""
+    raw = item.get("raw_data") or {}
+    text = " ".join(str(v or "") for v in (
+        item.get("name"), item.get("vn_name"), raw.get("Category"), raw.get("Category1"),
+        raw.get("NameOf_Equipment"), raw.get("equipmentName"),
+    )).lower()
+    for kind, keywords, _ in DEVICE_KINDS:
+        if any(k in text for k in keywords):
+            return kind
+    return "box"
+
+
+def rrect(c, x1, y1, x2, y2, r, **kw):
+    """Hình chữ nhật bo góc (polygon smooth)."""
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+    pts = (x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+           x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1)
+    return c.create_polygon(pts, smooth=True, **kw)
+
+
+def _lw(s, k=0.09):
+    return max(1.5, s * k)
+
+
+# ---------------------------------------------------------------- icon thiết bị
+def _headset(c, cx, cy, s, col, bg):
+    r = s * 0.36
+    lw = _lw(s)
+    c.create_arc(cx - r, cy - r - s * 0.04, cx + r, cy + r - s * 0.04, start=0, extent=180,
+                 style="arc", outline=col, width=lw)
+    w = s * 0.17
+    for sx in (-1, 1):
+        x_out = cx + sx * (r + lw * 0.4)
+        x_in = x_out - sx * w
+        rrect(c, min(x_out, x_in), cy - s * 0.04, max(x_out, x_in), cy + s * 0.36, s * 0.06, fill=col, outline=col)
+    # mic
+    c.create_line(cx + r * 0.85, cy + s * 0.3, cx + s * 0.05, cy + s * 0.42, fill=col, width=max(1, lw * 0.6))
+
+
+def _mouse(c, cx, cy, s, col, bg):
+    w, h = s * 0.27, s * 0.43
+    rrect(c, cx - w, cy - h, cx + w, cy + h, s * 0.22, fill=col, outline=col)
+    lw = max(1, s * 0.05)
+    c.create_line(cx - w, cy - s * 0.06, cx + w, cy - s * 0.06, fill=bg, width=lw)
+    c.create_line(cx, cy - h, cx, cy - s * 0.06, fill=bg, width=lw)
+
+
+def _network(c, cx, cy, s, col, bg):
+    q = s * 0.13
+    lw = max(1.2, s * 0.06)
+    top_y, bot_y, mid_y = cy - s * 0.27, cy + s * 0.28, cy + s * 0.02
+    xs = (cx - s * 0.33, cx, cx + s * 0.33)
+    c.create_line(cx, top_y + q, cx, mid_y, fill=col, width=lw)
+    c.create_line(xs[0], mid_y, xs[2], mid_y, fill=col, width=lw)
+    for x in xs:
+        c.create_line(x, mid_y, x, bot_y - q, fill=col, width=lw)
+        c.create_rectangle(x - q, bot_y - q, x + q, bot_y + q, outline=col, width=lw, fill=bg)
+    c.create_rectangle(cx - q, top_y - q, cx + q, top_y + q, outline=col, width=lw, fill=bg)
+
+
+def _laptop(c, cx, cy, s, col, bg):
+    lw = _lw(s)
+    rrect(c, cx - s * 0.36, cy - s * 0.33, cx + s * 0.36, cy + s * 0.17, s * 0.04,
+          outline=col, width=lw, fill=bg)
+    c.create_line(cx - s * 0.48, cy + s * 0.3, cx + s * 0.48, cy + s * 0.3, fill=col, width=lw * 1.4,
+                  capstyle="round")
+
+
+def _phone(c, cx, cy, s, col, bg):
+    rrect(c, cx - s * 0.2, cy - s * 0.43, cx + s * 0.2, cy + s * 0.43, s * 0.07, fill=col, outline=col)
+    c.create_rectangle(cx - s * 0.12, cy - s * 0.3, cx + s * 0.12, cy + s * 0.2, fill=bg, outline=bg)
+    d = s * 0.04
+    c.create_oval(cx - d, cy + s * 0.29, cx + d, cy + s * 0.29 + 2 * d, fill=bg, outline=bg)
+
+
+def _speaker(c, cx, cy, s, col, bg):
+    x0 = cx - s * 0.1
+    c.create_polygon(cx - s * 0.42, cy - s * 0.14, cx - s * 0.24, cy - s * 0.14, x0 + s * 0.05, cy - s * 0.38,
+                     x0 + s * 0.05, cy + s * 0.38, cx - s * 0.24, cy + s * 0.14, cx - s * 0.42, cy + s * 0.14,
+                     fill=col, outline=col)
+    lw = max(1.2, s * 0.06)
+    for r in (s * 0.2, s * 0.36):
+        ox = x0 + s * 0.08
+        c.create_arc(ox - r, cy - r, ox + r, cy + r, start=-50, extent=100, style="arc", outline=col, width=lw)
+
+
+def _socket(c, cx, cy, s, col, bg):
+    lw = _lw(s, 0.07)
+    rrect(c, cx - s * 0.38, cy - s * 0.38, cx + s * 0.38, cy + s * 0.38, s * 0.1, outline=col, width=lw, fill=bg)
+    r = s * 0.2
+    c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=col, width=lw)
+    d = s * 0.035
+    for dx in (-0.08, 0.08):
+        c.create_oval(cx + dx * s - d, cy - d * 2, cx + dx * s + d, cy + d * 2, fill=col, outline=col)
+
+
+def _box(c, cx, cy, s, col, bg):
+    lw = max(1.2, s * 0.06)
+    p = _hex_points(cx, cy, s)
+    c.create_polygon(*[v for pt in p for v in pt], outline=col, fill="", width=lw)
+    c.create_line(cx, cy, cx, cy + s * 0.42, fill=col, width=lw)
+    c.create_line(p[5][0], p[5][1], cx, cy, p[1][0], p[1][1], fill=col, width=lw)
+
+
+def _hex_points(cx, cy, s):
+    a, b = s * 0.38, s * 0.21
+    return [(cx, cy - s * 0.42), (cx + a, cy - b), (cx + a, cy + b),
+            (cx, cy + s * 0.42), (cx - a, cy + b), (cx - a, cy - b)]
+
+
+_DEVICE_DRAW = {
+    "headset": _headset, "mouse": _mouse, "network": _network, "laptop": _laptop,
+    "phone": _phone, "speaker": _speaker, "socket": _socket, "box": _box,
+}
+
+
+def draw_device(c, kind, cx, cy, s, col, bg):
+    _DEVICE_DRAW.get(kind, _box)(c, cx, cy, s, col, bg)
+
+
+# ---------------------------------------------------------------- icon giao diện
+def draw_logo(c, cx, cy, s):
+    """Khối lập phương 3 mặt (logo SMART CABINET)."""
+    top, rt, rb, bot, lb, lt = _hex_points(cx, cy, s)
+    ctr = (cx, cy)
+    c.create_polygon(*top, *rt, *ctr, *lt, fill="#9cc7ff", outline="#ffffff", width=1)
+    c.create_polygon(*lt, *ctr, *bot, *lb, fill="#3b82f6", outline="#ffffff", width=1)
+    c.create_polygon(*rt, *rb, *bot, *ctr, fill="#1e40af", outline="#ffffff", width=1)
+
+
+def draw_calendar(c, cx, cy, s, col):
+    lw = max(1.2, s * 0.08)
+    rrect(c, cx - s * 0.42, cy - s * 0.32, cx + s * 0.42, cy + s * 0.42, s * 0.08, outline=col, width=lw, fill="")
+    c.create_line(cx - s * 0.42, cy - s * 0.1, cx + s * 0.42, cy - s * 0.1, fill=col, width=lw)
+    for dx in (-0.2, 0.2):
+        c.create_line(cx + dx * s, cy - s * 0.46, cx + dx * s, cy - s * 0.22, fill=col, width=lw)
+    d = s * 0.05
+    for gx in (-0.2, 0, 0.2):
+        for gy in (0.08, 0.26):
+            c.create_rectangle(cx + gx * s - d, cy + gy * s - d, cx + gx * s + d, cy + gy * s + d,
+                               fill=col, outline=col)
+
+
+def draw_gear(c, cx, cy, s, col, bg, tags=None):
+    teeth, r_out, r_in = 8, s * 0.46, s * 0.34
+    pts = []
+    for i in range(teeth * 2):
+        ang = math.pi * i / teeth
+        for da in (-0.17, 0.17):
+            r = r_out if i % 2 == 0 else r_in
+            pts += [cx + r * math.cos(ang + da), cy + r * math.sin(ang + da)]
+    c.create_polygon(pts, fill=col, outline=col, tags=tags)
+    h = s * 0.15
+    c.create_oval(cx - h, cy - h, cx + h, cy + h, fill=bg, outline=bg, tags=tags)
+
+
+def draw_status_dot(c, cx, cy, s, col, ring):
+    r = s / 2
+    c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=ring, outline=ring, tags="dot_ring")
+    r2 = r * 0.62
+    c.create_oval(cx - r2, cy - r2, cx + r2, cy + r2, fill=col, outline=col, tags="dot")
+
+
+def draw_megaphone(c, cx, cy, s, col):
+    c.create_polygon(cx - s * 0.18, cy - s * 0.14, cx + s * 0.3, cy - s * 0.42, cx + s * 0.3, cy + s * 0.34,
+                     cx - s * 0.18, cy + s * 0.06, fill=col, outline=col)
+    rrect(c, cx - s * 0.42, cy - s * 0.16, cx - s * 0.14, cy + s * 0.08, s * 0.04, fill=col, outline=col)
+    c.create_polygon(cx - s * 0.32, cy + s * 0.08, cx - s * 0.16, cy + s * 0.08, cx - s * 0.1, cy + s * 0.42,
+                     cx - s * 0.24, cy + s * 0.42, fill=col, outline=col)
+    c.create_rectangle(cx + s * 0.34, cy - s * 0.16, cx + s * 0.44, cy + s * 0.08, fill=col, outline=col)
+
+
+def draw_badge(c, kind, cx, cy, s, fill, fg="#ffffff"):
+    """Ô vuông bo góc nền đậm + biểu tượng trắng: 'list' (danh sách) hoặc 'info' (tổng quan)."""
+    rrect(c, cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2, s * 0.18, fill=fill, outline=fill)
+    lw = max(1.5, s * 0.08)
+    if kind == "list":
+        for dy in (-0.18, 0, 0.18):
+            y = cy + dy * s
+            c.create_line(cx - s * 0.24, y, cx - s * 0.17, y, fill=fg, width=lw)
+            c.create_line(cx - s * 0.08, y, cx + s * 0.26, y, fill=fg, width=lw)
+    else:
+        r = s * 0.3
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=fg, width=lw)
+        c.create_line(cx, cy - s * 0.02, cx, cy + s * 0.16, fill=fg, width=lw)
+        d = s * 0.04
+        c.create_oval(cx - d, cy - s * 0.15 - d, cx + d, cy - s * 0.15 + d, fill=fg, outline=fg)
+
+
+def draw_stat_icon(c, kind, cx, cy, s, col, bg):
+    """Icon ở 4 ô Overview: total / available / borrowed / overdue."""
+    lw = max(1.5, s * 0.08)
+    if kind == "total":
+        _box(c, cx, cy, s, col, bg)
+    elif kind == "available":
+        r = s * 0.42
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=col, outline=col)
+        c.create_line(cx - s * 0.2, cy, cx - s * 0.05, cy + s * 0.16, cx + s * 0.22, cy - s * 0.15,
+                      fill=bg, width=lw * 1.2, capstyle="round", joinstyle="round")
+    elif kind == "borrowed":
+        for ox, k in ((-0.15, 1.0), (0.2, 0.85)):
+            x = cx + ox * s
+            hr = s * 0.13 * k
+            c.create_oval(x - hr, cy - s * 0.3 - hr, x + hr, cy - s * 0.3 + hr, fill=col, outline=col)
+            br = s * 0.24 * k
+            c.create_arc(x - br, cy - s * 0.08, x + br, cy - s * 0.08 + 2 * br, start=0, extent=180,
+                         fill=col, outline=col, style="pieslice")
+    else:  # overdue
+        c.create_polygon(cx, cy - s * 0.42, cx + s * 0.46, cy + s * 0.38, cx - s * 0.46, cy + s * 0.38,
+                         fill=col, outline=col, joinstyle="round")
+        c.create_line(cx, cy - s * 0.12, cx, cy + s * 0.14, fill=bg, width=lw * 1.1)
+        d = s * 0.05
+        c.create_oval(cx - d, cy + s * 0.22 - d, cx + d, cy + s * 0.22 + d, fill=bg, outline=bg)

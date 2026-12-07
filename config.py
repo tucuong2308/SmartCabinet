@@ -45,67 +45,101 @@ SERIAL_RECONNECT_S = 3
 ARDUINO_OPEN_CMD = "OPEN"
 TOTAL_SENSORS = 30            # S1 -> S30
 
-# --- CẤU HÌNH MÀU SẮC ---
-BG_COLOR = "#f4f7fb"
+# --- CẤU HÌNH MÀU SẮC (theo bản thiết kế "interface") ---
+BG_COLOR = "#eef2f7"          # Nền ứng dụng
 WHITE = "#ffffff"
-TEXT_MAIN = "#1e293b"
-TEXT_LIGHT = "#64748b"
-PRIMARY_BLUE = "#0f4a8a"
-REFRESH_BG = "#0284c7"
+CARD_BG = "#ffffff"           # Nền các thẻ (Cabinet Layout, Overview, ...)
+CARD_BORDER = "#dbe3ee"
+DIVIDER = "#e5eaf1"
+TEXT_MAIN = "#0f1f3d"
+TEXT_LIGHT = "#5b6b82"
+PRIMARY_BLUE = "#0b3a82"      # Tiêu đề thẻ
+ACCENT_BLUE = "#1d5fd1"       # Link "View All", icon tiêu đề
+HEADER_BG_TOP = "#0b2a5e"     # Header: dải màu xanh navy (gradient trên -> dưới)
+HEADER_BG_BOTTOM = "#123b7a"
+HEADER_FG = "#ffffff"
+HEADER_FG_MUTED = "#b9c8e3"
+HEADER_DIVIDER = "#3a5c93"
+LAYER_TILE_BG = "#eef3f9"     # Ô tên tầng bên trái
+LAYER_TILE_FG = "#0b3a82"
 
+STATUS_OK = "#22c55e"         # Chấm xanh: System Online / On time / Available
+STATUS_WARN = "#f59e0b"
+STATUS_BAD = "#ef4444"
+
+# Ô thống kê Overview: (nền, chữ tiêu đề, số, icon)
+STAT_TOTAL = ("#eef2f7", "#334155", "#0f1f3d", "#94a3b8")
+STAT_AVAILABLE = ("#e7f6ec", "#15803d", "#15803d", "#22c55e")
+STAT_BORROWED = ("#fde8ea", "#c81e1e", "#c81e1e", "#ef4444")
+STAT_OVERDUE = ("#fff0e1", "#e2620c", "#e2620c", "#f97316")
+
+# Danh sách mượn: dòng quá hạn
+OVERDUE_ROW_BG = "#fdecec"
+OVERDUE_ROW_FG = "#c81e1e"
+
+# Ô NOTICE
+NOTICE_BG = "#e6effa"
+NOTICE_BORDER = "#c9dbf2"
+NOTICE_TITLE_FG = "#b45309"   # (cam) dùng cho banner cảnh báo
+NOTICE_HEAD_FG = "#0b2a6b"    # chữ "NOTICE"
+NOTICE_TEXT_FG = "#12305e"
+NOTICE_ICON = "#1d4ed8"
+
+# Màu banner thông báo (nền đậm, chữ trắng) trong ô NOTICE
 BORROW_BTN_BG = "#2563eb"   # Xanh dương: phiên đang mở
 RETURN_BTN_BG = "#059669"   # Xanh ngọc: thành công
 CABINET_BTN_BG = "#4f46e5"  # Chàm tím cho nút chọn tủ
 CANCEL_BTN_BG = "#64748b"   # Xám trung tính
+REFRESH_BG = "#0284c7"
+PENDING_BG = "#ef4444"      # Đỏ: còn ô chờ quét UHF
+EXIT_BG = "#ef4444"
+WARN_BG = "#d97706"         # Cam: cảnh báo (giao dịch ghi thiếu lịch sử...)
+BORROW_FG = "#991b1b"
 
-# Màu trạng thái từng ô thiết bị
-AVAIL_BG = "#dcfce7"        # Xanh lá nhạt: Sẵn sàng trong tủ
-AVAIL_FG = "#166534"
-
-IN_USE_BG = "#94a3b8"       # Xám: Đang được mượn
-IN_USE_FG = "#ffffff"
-
-PENDING_BG = "#ef4444"      # Đỏ: Vừa lấy/đặt thiết bị, chờ quét UHF RFID xác thực
-PENDING_FG = "#ffffff"
-
-# --- MÀU Ô TỦ (nền, chữ, viền) - mỗi trạng thái 1 màu riêng ---
-AVAIL_BORDER = "#4ade80"
-IN_USE_BORDER = "#475569"
-TAKEN_BG, TAKEN_FG, TAKEN_BORDER = "#dc2626", "#ffffff", "#7f1d1d"              # Đã LẤY ra, chờ quét để MƯỢN
-PLACED_BG, PLACED_FG, PLACED_BORDER = "#ea580c", "#ffffff", "#7c2d12"           # Đã ĐẶT vào, chờ quét để TRẢ
-ANOMALY_BG, ANOMALY_FG, ANOMALY_BORDER = "#fde047", "#713f12", "#ca8a04"        # Lệch DB khi chưa mở phiên
-PROCESSING_BG, PROCESSING_FG, PROCESSING_BORDER = "#7c3aed", "#ffffff", "#4c1d95"  # Đang gửi giao dịch
+# --- MÀU Ô THIẾT BỊ: (nền, viền, chữ/icon, chấm trạng thái) - GIỮ NGUYÊN màu trạng thái cũ ---
+CELL_AVAILABLE_COLORS = ("#dcfce7", "#4ade80", "#166534", "#22c55e")    # Xanh lá: sẵn sàng trong tủ
+CELL_BORROWED_COLORS = ("#94a3b8", "#475569", "#ffffff", "#475569")     # Xám: đang được mượn
+CELL_TAKEN_COLORS = ("#dc2626", "#7f1d1d", "#ffffff", "#ffffff")        # Đỏ: đã LẤY ra, chờ quét để MƯỢN
+CELL_PLACED_COLORS = ("#ea580c", "#7c2d12", "#ffffff", "#ffffff")       # Cam: đã ĐẶT vào, chờ quét để TRẢ
+CELL_ANOMALY_COLORS = ("#fde047", "#ca8a04", "#713f12", "#ca8a04")      # Vàng: lệch DB khi chưa mở phiên (NG)
+CELL_PROCESSING_COLORS = ("#7c3aed", "#4c1d95", "#ffffff", "#ffffff")   # Tím: đang gửi giao dịch
 BLINK_ALT_BORDER = "#ffffff"  # Viền nhấp nháy của ô đang chờ quét
-CELL_HEIGHT = 38              # Chiều cao cố định mỗi ô (px). 4 tầng x 2 hàng phải vừa màn 600px
+CELL_HEIGHT = 44              # Chiều cao mỗi ô (px). 4 tầng x 2 hàng phải vừa màn 600px
 
 # --- CHỐNG NHIỄU ---
 SENSOR_DEBOUNCE_MS = 400      # Cảm biến phải giữ nguyên giá trị bao lâu mới được tính (lọc nảy tiếp điểm)
 UHF_REPEAT_IGNORE_S = 5       # Bỏ qua cùng 1 tem trong N giây sau giao dịch (đầu đọc UHF đọc lặp)
 BLINK_MS = 500                # Chu kỳ nhấp nháy viền ô chờ quét
 
-BORROW_BG = "#fee2e2"
-BORROW_FG = "#991b1b"
-OVERDUE_BG = "#ffedd5"
-OVERDUE_FG = "#9a3412"
-EXIT_BG = "#ef4444"
-WARN_BG = "#d97706"         # Cam: cảnh báo (giao dịch ghi thiếu lịch sử...)
-
-# --- MÀU NỔI BẬT CHO Ô NOTICE ---
-NOTICE_BG = "#fef3c7"
-NOTICE_BORDER = "#f59e0b"
-NOTICE_TITLE_FG = "#b45309"
-NOTICE_TEXT_FG = "#78350f"
-
 # --- CẤU HÌNH FONT CHỮ ---
 # "Segoe UI" không có trên Raspberry Pi OS -> dùng DejaVu Sans (có sẵn). Trên Windows có thể đổi lại "Segoe UI".
 FONT_FAMILY = "DejaVu Sans"
 FONT_MAIN = (FONT_FAMILY, 10)
 FONT_BOLD = (FONT_FAMILY, 10, "bold")
-FONT_TITLE = (FONT_FAMILY, 16, "bold")
+FONT_TITLE = (FONT_FAMILY, 18, "bold")
 FONT_HEADER = (FONT_FAMILY, 12, "bold")
+FONT_CARD_TITLE = (FONT_FAMILY, 13, "bold")
+FONT_SMALL = (FONT_FAMILY, 8)
 FONT_BTN_LARGE = (FONT_FAMILY, 13, "bold")
-FONT_NOTICE_TITLE = (FONT_FAMILY, 11, "bold")
+FONT_NOTICE_TITLE = (FONT_FAMILY, 16, "bold")
 FONT_NOTICE_TEXT = (FONT_FAMILY, 10, "bold")
 
-# --- BỐ CỤC LƯỚI THIẾT BỊ ---
+# --- BỐ CỤC ---
 GRID_COLUMNS = 4              # Số ô mỗi hàng -> mỗi tầng 8 ô = 2 hàng x 4 (4 trên, 4 dưới)
+RIGHT_PANEL_WIDTH = 380       # Cột phải (Overview / Borrowing List / Notice)
+BORROW_LIST_ROWS = 6          # Số dòng hiện trên màn chính; xem hết bằng "View All"
+# Tên nhóm của từng tầng (bỏ trống -> tự đoán theo loại thiết bị). VD: {1: "Headset", 4: "Laptop & Others"}
+LAYER_TITLES = {}
+
+# --- HẠN TRẢ (cột Due Time / ô OVERDUE) ---
+# Nếu bản ghi mượn có trường hạn trả (DueDate, ...) thì dùng trường đó.
+# Nếu không: hạn trả = giờ này trong ngày mượn (mượn sau giờ này -> hạn là ngày hôm sau). None = không tính quá hạn.
+LOAN_DUE_TIME = "17:00"
+
+# --- CHÂN TRANG ---
+APP_VERSION = "1.0.0"
+FACTORY_NAME = "Factory A"
+FOOTER_LEFT = ("SMART MANUFACTURING", "SMART PEOPLE", "SUSTAINABLE TOMORROW")
+FOOTER_SLOGAN = "Building a Smarter Factory Together"
+NOTICE_HEIGHT = 158           # Chiều cao ô NOTICE (cột phải, dưới cùng)
+ALERT_BORDER = "#f5b9b9"      # Viền ô NOTICE khi cảnh báo đỏ
