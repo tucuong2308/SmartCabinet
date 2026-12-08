@@ -36,7 +36,7 @@ Cảm biến cho biết trong **Ô** đang có vật hay không; nó không bi�
 _Avoid_: Equipment, item
 
 **Thiết bị ảo**:
-**Thiết bị** chưa có **Cảm biến ô** (giai đoạn demo): chỉ hiển thị, không được **Mượn**, **Trả** hay sinh **Sự cố**.
+**Thiết bị** chưa có **Cảm biến ô**: chỉ hiển thị, nằm ngoài phạm vi. **Quẹt thiết bị** bị từ chối (báo **PIC**), không được **Mượn**, **Trả** hay sinh **Sự cố**.
 
 **Tem**:
 Nhãn UHF RFID gắn trên **Thiết bị**.

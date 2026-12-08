@@ -560,7 +560,7 @@ class SmartCabinetApp:
                 storage.audit("PENDING_TIMEOUT", cabinet=self.selected_cabinet,
                               user=self.current_user, pending=self.pending)
             self._show_banner(
-                f"🚨 Ô [{self._pending_text()}] đang MÀU ĐỎ!\nVui lòng quét UHF RFID thiết bị trước khi kết thúc!",
+                f"🚨 Ô [{self._pending_text()}] đang MÀU ĐỎ!\nHãy quẹt thiết bị trước khi đóng cửa, nếu không sẽ bị ghi lỗi.",
                 PENDING_BG, 3500)
             self._reset_session_timer(PENDING_REMIND_MS)
             return
@@ -701,7 +701,7 @@ class SmartCabinetApp:
             self._renew_session(decision == "renew_unlock")
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
-            self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quét thẻ.", NOTICE_TITLE_FG, 2200)
+            self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quẹt thẻ.", NOTICE_TITLE_FG, 2200)
             return
         if self.verifying_card:
             return   # đang xác thực lượt quẹt trước (lượt đó giữ mốc của nó)
@@ -786,7 +786,7 @@ class SmartCabinetApp:
 
     def _end_door_not_opened(self):
         self.end_session("door_not_opened")
-        self._show_banner("🔒 Cửa chưa được mở nên tủ đã khóa lại.\nVui lòng quét thẻ lại.", NOTICE_TITLE_FG, 3500)
+        self._show_banner("🔒 Cửa chưa được mở nên tủ đã khóa lại.\nVui lòng quẹt thẻ lại.", NOTICE_TITLE_FG, 3500)
 
     def _open_session(self, user_info):
         if self.workflow_state == self.STATE_SCAN_CARD and not self._send_open(user_info):
@@ -834,7 +834,7 @@ class SmartCabinetApp:
                       detail={s: {"value": self.session.sensor_value(s),
                                   "db_status": self.sensor_cards[s]["data"].get("status")} for s in new_anomalies})
         self._show_banner(f"🚨 Ô [{names}] lệch với dữ liệu khi chưa mở phiên!\n"
-                          f"Quét thẻ nhân viên rồi quét tem thiết bị để xác nhận.", PENDING_BG, 4000)
+                          f"Vui lòng báo PIC kiểm tra.", PENDING_BG, 4000)
 
     def _on_sensor(self, sensor_name, value):
         """
@@ -947,7 +947,7 @@ class SmartCabinetApp:
         if decision.reason == "unknown_tag":
             self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
         elif decision.reason == "no_sensor":
-            self._show_banner(f"⚠️ [{device.get('name', 'N/A')}] chưa được gán Ô có cảm biến.\n"
+            self._show_banner(f"⚠️ [{device.get('name', 'N/A')}] là thiết bị ảo (chưa có Cảm biến ô).\n"
                               f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
@@ -1122,7 +1122,7 @@ class SmartCabinetApp:
             self._bullet(body, f"Phiên trước ({who}): {', '.join(errors)}", bg, OVERDUE_ROW_FG, STATUS_BAD)
         if self.anomalies:
             bad = ", ".join(sorted(self.anomalies, key=_sensor_sort_key))
-            self._bullet(body, f"Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị.",
+            self._bullet(body, f"Ô [{bad}] lệch với dữ liệu — báo PIC kiểm tra.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
         self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
         self._bullet(body, "Mượn: lấy ra rồi quẹt thiết bị. Trả: quẹt thiết bị rồi đặt vào ô.", bg,
@@ -1154,10 +1154,7 @@ class SmartCabinetApp:
         ).pack(fill=tk.X, pady=(0, 2))
 
         if alert:
-            instruction = f"Ô [{self._pending_text()}] ĐANG CHỜ QUÉT UHF RFID!"
-        elif self.pending:
-            instruction = f"Quét tem RFID để MƯỢN / TRẢ  •  Ô chờ quét: " \
-                          f"{', '.join(sorted(self.pending, key=_sensor_sort_key))}"
+            instruction = f"Ô [{self._pending_text()}] ĐANG CHỜ QUẸT THIẾT BỊ!"
         else:
             instruction = "MƯỢN: lấy thiết bị ra rồi quẹt thiết bị.  TRẢ: quẹt thiết bị rồi đặt vào đúng ô."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)

@@ -82,7 +82,7 @@ class SessionLogic:
         Trả: Quẹt thiết bị đang mượn -> chấp nhận ngay, rồi đặt vào Ô.
       - Lượt quẹt được chấp nhận ngay, nhưng dòng lịch sử chỉ được trả ra một lần khi Phiên kết thúc (end()).
         Phiên không mượn / trả gì -> một dòng "mở tủ".
-      - Thiết bị không có Cảm biến ô nằm ngoài phạm vi: lượt quẹt bị từ chối ("no_sensor").
+      - Thiết bị ảo (không có Cảm biến ô) nằm ngoài phạm vi: lượt quẹt bị từ chối ("no_sensor").
       - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
       - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên (firmware cũ không báo cửa mở: từ lúc mở Phiên). Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
@@ -502,7 +502,7 @@ class SessionLogic:
         if dev is None:
             return ScanDecision(False, "unknown_tag")
         if not dev["sensor"]:
-            return ScanDecision(False, "no_sensor", device=dict(dev))   # ngoài phạm vi: mọi thiết bị thật có cảm biến
+            return ScanDecision(False, "no_sensor", device=dict(dev))   # Thiết bị ảo: ngoài phạm vi
         # Đầu đọc UHF bắn lại cùng Tem vài lần/giây: không để lần đọc sau TRẢ ngay thiết bị vừa MƯỢN.
         # Mỗi lần đọc lặp gia hạn cửa sổ: thiết bị còn nằm trước đầu đọc thì vẫn bị bỏ qua.
         last = self._recent_tx.get(tag)
@@ -528,6 +528,5 @@ class SessionLogic:
             other = bool(borrower) and borrower != _norm(self._user.get("code"))
             self._rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_BY_ANOTHER_PERSON if other else ""))
             self._mark_returned(dev)
-        if dev["sensor"]:
-            self._apply_sensor(dev["sensor"])
+        self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))

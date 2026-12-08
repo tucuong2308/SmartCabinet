@@ -14,7 +14,7 @@ DEFAULT_CABINET_ID = "SmartCabinet1"
 DEBUG_MODE = False            # True: bật phím test (1,2,3,4, Space, F5, Esc). LUÔN để False khi chạy thật!
 SHOW_EXIT_BUTTON = True       # Nút EXIT trên header (kiosk thật nên để False)
 # Cảm biến ô (S1..S30): luôn dùng. Thiết bị có "Sensor": null trong DB (không có Cảm biến ô) không quẹt được.
-# Mã thẻ admin (chuỗi), dùng để giải phóng phiên bị kẹt ô đỏ. VD: ["123456"]
+# Mã thẻ PIC (chuỗi): quẹt khi Phiên còn ô đỏ -> kết thúc Phiên, ô đỏ để lại kiểm tra (không ghi lỗi). VD: ["123456"]
 ADMIN_CARD_CODES = []
 
 # --- CẤU HÌNH THỜI GIAN PHIÊN (ms) ---
