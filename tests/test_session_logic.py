@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from session_logic import BORROW, RETURN, SessionLogic
+from session_logic import BORROW, NG_DOOR_NOT_CLOSED, RETURN, SessionLogic
 
 USER_A = {"code": "136392", "name": "Trần Văn Bình", "dept": "PE1", "card_code": "11111"}
 USER_B = {"code": "100001", "name": "Lê Thị Cúc", "dept": "PE2", "card_code": "22222"}
@@ -430,7 +430,7 @@ def test_repeat_read_window_does_not_carry_into_the_next_Phiên():
 
 
 # ---------------------------------------------------------------- mốc 5 phút: Door not closed
-DNC = "Door not closed"
+DNC = NG_DOOR_NOT_CLOSED
 
 
 def wait(logic, clock, seconds):
@@ -581,6 +581,50 @@ def test_same_person_swiping_after_5_minutes_keeps_the_error():
 
     assert logic.door_not_closed
     assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=DNC)]
+
+
+def test_same_person_swiping_just_past_5_minutes_before_any_tick_keeps_the_error():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    clock.advance(301)                                          # GUI bận, chưa kịp tick
+
+    logic.card_swiped(USER_A["card_code"])
+
+    assert logic.door_not_closed
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
+
+
+def test_later_swipe_does_not_move_the_first_pending_takeover_swipe():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 299)
+    finish_verification = other_card_takes_over(logic)          # B quẹt trước mốc, đang chờ xác thực
+    wait(logic, clock, 10)
+    logic.card_swiped("33333")                                  # C quẹt sau mốc, bị bỏ qua
+
+    assert finish_verification()["rows"] == [row("open")]
+
+
+def test_failed_takeover_does_not_rescue_the_Phiên():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 200)
+    logic.card_swiped(USER_B["card_code"])
+    logic.takeover_failed()                                     # thẻ không hợp lệ
+
+    assert wait(logic, clock, 101) == ["door_alarm"]
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
+
+
+def test_no_alarm_while_a_takeover_swiped_before_the_deadline_is_being_verified():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 299)
+    logic.card_swiped(USER_B["card_code"])
+
+    assert wait(logic, clock, 5) == []
+    logic.takeover_failed()
+    assert wait(logic, clock, 1) == ["door_alarm"]
 
 
 def test_extended_Phiên_can_still_pass_the_new_deadline():

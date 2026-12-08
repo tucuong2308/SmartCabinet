@@ -51,6 +51,10 @@ DUE_FIELDS = ("LENDING_dueDate", "LENDING_DueDate", "DueDate", "Due_Date", "dueD
 NAME_FIELDS = ("Borrow_Name", "LENDING_RequesterName", "RequesterName", "FullName", "Name")
 
 
+def _door_limit_minutes():
+    return max(1, DOOR_NG_LIMIT_S // 60)
+
+
 def _sensor_sort_key(code):
     code = str(code or "")
     digits = "".join(ch for ch in code if ch.isdigit())
@@ -673,7 +677,7 @@ class SmartCabinetApp:
             return
         if decision in ("extend", "extend_unlock"):
             # Cùng người quẹt lại: gia hạn mốc cửa mở; khóa đã nhả thì gửi OPEN lần nữa
-            minutes = max(1, DOOR_NG_LIMIT_S // 60)
+            minutes = _door_limit_minutes()
             storage.audit("SESSION_EXTEND", cabinet=self.selected_cabinet, user=(self.current_user or {}).get("code"))
             self._persist_pending()
             if decision == "extend_unlock":
@@ -681,14 +685,18 @@ class SmartCabinetApp:
                     self._show_banner(f"🔓 Đã gửi lại lệnh mở khóa, gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
             else:
                 self._show_banner(f"⏳ Đã gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
+            if self.session.door_not_closed:
+                self.render_action_panel()   # quá mốc ngay trước khi quẹt: vẫn hiện cảnh báo đỏ
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
             self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quét thẻ.", NOTICE_TITLE_FG, 2200)
             return
-        if self.api_error_msg:
-            self._show_banner(f"⚠️ Hệ thống đang lỗi, chưa thể mở tủ.\n{self.api_error_msg}", EXIT_BG, 3000)
-            return
-        if self.verifying_card or self.loading:
+        if self.verifying_card:
+            return   # đang xác thực lượt quẹt trước (lượt đó giữ mốc của nó)
+        if self.api_error_msg or self.loading:
+            self.session.takeover_failed()
+            if self.api_error_msg:
+                self._show_banner(f"⚠️ Hệ thống đang lỗi, chưa thể mở tủ.\n{self.api_error_msg}", EXIT_BG, 3000)
             return
 
         self.verifying_card = True
@@ -706,14 +714,22 @@ class SmartCabinetApp:
     def _on_verify_result(self, card_code, is_valid, result):
         self.verifying_card = False
         if not is_valid:
+            self.session.takeover_failed()
             storage.audit("AUTH_DENIED", card=card_code, reason=result)
             self._show_banner(f"⚠️ TỪ CHỐI TRUY CẬP\nMã thẻ: {card_code} - {result}", EXIT_BG, 3000)
             return
         if self.session.in_session:
-            # Người khác quẹt thẻ: kết thúc Phiên cũ (lỗi cửa xét tại lúc quẹt) rồi mở Phiên mới, cùng Tủ
+            # Người khác quẹt thẻ: gửi lệnh mở trước; được thì kết thúc Phiên cũ (lỗi cửa xét tại lúc quẹt)
+            # rồi mở Phiên mới, cùng Tủ. Không gửi được -> Phiên cũ vẫn tiếp tục.
+            if not self._send_open(result):
+                self.session.takeover_failed()
+                self.render_action_panel()
+                return
             self.end_session("other_card")
             self.workflow_state = self.STATE_SCAN_CARD
-        elif self.workflow_state != self.STATE_SCAN_CARD:   # đã đổi trong lúc chờ API (VD đang chọn tủ)
+            self._begin_session(result)
+            return
+        if self.workflow_state != self.STATE_SCAN_CARD:   # đã đổi trong lúc chờ API (VD đang chọn tủ)
             self.render_action_panel()
             return
         self._open_session(result)
@@ -754,6 +770,10 @@ class SmartCabinetApp:
         if self.workflow_state == self.STATE_SCAN_CARD and not self._send_open(user_info):
             self.render_action_panel()
             return
+        self._begin_session(user_info)
+
+    def _begin_session(self, user_info):
+        """Lệnh mở khóa đã gửi (hoặc không cần): mở Phiên mới."""
         before = self._session_view()
         self._last_phien_errors = None   # NOTICE lỗi của Phiên trước hiện tới khi có Phiên mới
         self.session.open(user_info)   # ô đang lệch DB (đã trống từ trước) -> thành ô ĐỎ chờ quét trong Phiên
@@ -1129,7 +1149,7 @@ class SmartCabinetApp:
             activebackground=ACCENT_BLUE, activeforeground=WHITE,
             relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
         ).pack(side=tk.RIGHT)
-        tk.Label(body, text=f"Cửa tủ mở quá {max(1, DOOR_NG_LIMIT_S // 60)} phút! Vui lòng đóng cửa ngay.",
+        tk.Label(body, text=f"Cửa tủ mở quá {_door_limit_minutes()} phút! Vui lòng đóng cửa ngay.",
                  font=(FONT_FAMILY, 12, "bold"), bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)
         tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Vẫn mượn / trả được, "

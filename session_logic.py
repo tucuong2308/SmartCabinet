@@ -101,7 +101,9 @@ class SessionLogic:
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
-        self._deadline = self._clock() + self.door_limit_s if (user and door_opened) else None
+        self._door_deadline = None
+        if user and door_opened:
+            self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
         self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)
         self._opened_at = opened_at     # giờ mở tủ (wall clock)
@@ -228,18 +230,31 @@ class SessionLogic:
         if code in self._admin_cards and self._pending:
             return "admin_release"
         if code == _norm(self._user.get("card_code")):
-            if self._deadline is not None:
-                self._deadline = self._clock() + self.door_limit_s
+            if self._door_deadline is not None:
+                if self._door_ng_at is None and self._clock() >= self._door_deadline:
+                    self._door_ng_at = self._door_deadline   # đã quá mốc dù chưa kịp tick: lỗi giữ nguyên
+                self._restart_door_deadline()
             return "extend" if self._relay_on else "extend_unlock"
-        self._takeover_swipe_at = self._clock()   # mốc 5 phút của Phiên cũ xét tại lúc quẹt, không phải lúc xác thực xong
+        if self._takeover_swipe_at is None:
+            # mốc của Phiên cũ xét tại lúc quẹt (không phải lúc xác thực xong); lượt quẹt sau không ghi đè
+            self._takeover_swipe_at = self._clock()
         return "verify"
+
+    def takeover_failed(self):
+        """Người khác quẹt nhưng không nhận được Phiên (thẻ không hợp lệ, không gửi được lệnh mở, bị bỏ qua)."""
+        self._takeover_swipe_at = None
+
+    def _restart_door_deadline(self):
+        self._door_deadline = self._clock() + self.door_limit_s
 
     def tick(self):
         """Thời gian trôi qua (lớp ngoài gọi mỗi giây). "door_alarm" đúng một lần khi Phiên vừa bị Door not closed."""
-        if not self.in_session or self._door_ng_at is not None or self._deadline is None:
+        if not self.in_session or self._door_ng_at is not None or self._door_deadline is None:
             return None
-        if self._clock() >= self._deadline:
-            self._door_ng_at = self._deadline
+        if self._takeover_swipe_at is not None and self._takeover_swipe_at < self._door_deadline:
+            return None   # người khác đã quẹt trước mốc, đang chờ xác thực
+        if self._clock() >= self._door_deadline:
+            self._door_ng_at = self._door_deadline
             return "door_alarm"
         return None
 
@@ -247,7 +262,7 @@ class SessionLogic:
         """Phiên đã bị Door not closed tính đến thời điểm `at` chưa."""
         if self._door_ng_at is not None and self._door_ng_at <= at:
             return True
-        return self._deadline is not None and at >= self._deadline
+        return self._door_deadline is not None and at >= self._door_deadline
 
     def open(self, user):
         """
@@ -297,7 +312,7 @@ class SessionLogic:
             return "no_session"
         if is_open:
             if not self._door_opened:
-                self._deadline = self._clock() + self.door_limit_s   # mốc 5 phút bắt đầu khi cửa mở
+                self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
             self._door_opened = True
             return "opened"
         if self._fw_reports_door and not self._door_opened:
