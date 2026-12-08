@@ -148,7 +148,8 @@ Mỗi mục ghi: câu hỏi → đề xuất ban đầu → câu trả lời c�
 ### Q25 — Quá 5' rồi chính A quẹt lại
 - Đề xuất: nối phiên cũ, gia hạn 5', lỗi cửa vẫn giữ.
 - Trả lời: đúng.
-- **Chốt:** như đề xuất.
+- ~~**Chốt:** như đề xuất.~~
+- **Đổi lại (2026-12-08, khi làm #5):** quá 5' mà chính A quẹt lại thì coi như **Phiên mới**: Phiên cũ kết thúc, mọi dòng của nó mang `Door not closed`; Phiên mới của A tính mốc 5' lại từ đầu (gửi lại lệnh mở khóa nếu khóa đã nhả). Trước 5' vẫn gia hạn như Q21.
 
 ---
 

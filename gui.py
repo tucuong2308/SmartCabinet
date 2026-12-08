@@ -685,8 +685,9 @@ class SmartCabinetApp:
                     self._show_banner(f"🔓 Đã gửi lại lệnh mở khóa, gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
             else:
                 self._show_banner(f"⏳ Đã gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
-            if self.session.door_not_closed:
-                self.render_action_panel()   # quá mốc ngay trước khi quẹt: vẫn hiện cảnh báo đỏ
+            return
+        if decision in ("renew", "renew_unlock"):
+            self._renew_session(decision == "renew_unlock")
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
             self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quét thẻ.", NOTICE_TITLE_FG, 2200)
@@ -702,6 +703,16 @@ class SmartCabinetApp:
         self.verifying_card = True
         self.render_action_panel()
         threading.Thread(target=self._verify_worker, args=(card_code,), daemon=True).start()
+
+    def _renew_session(self, resend_open):
+        """Cùng người quẹt lại sau mốc: kết thúc Phiên cũ (có lỗi cửa) rồi mở Phiên mới cho chính người đó."""
+        user = dict(self.current_user)
+        if resend_open and not self._send_open(user):
+            return   # không gửi được lệnh mở: Phiên cũ vẫn tiếp tục (vẫn cảnh báo đỏ)
+        self.end_session("same_card_renew")
+        self.workflow_state = self.STATE_SCAN_CARD
+        self._begin_session(user)
+        self._show_banner(f"🔄 Đã mở Phiên mới, thêm {_door_limit_minutes()} phút.", BORROW_BTN_BG, 2200)
 
     def _verify_worker(self, card_code):
         try:

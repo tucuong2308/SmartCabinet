@@ -72,7 +72,8 @@ class SessionLogic:
       - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên. Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
       - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (quẹt trước mốc thì Phiên cũ không bị lỗi cửa).
-        Cùng người quẹt lại: gia hạn thêm 5 phút kể từ lúc quẹt, lỗi cửa đã có vẫn giữ.
+        Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
+        (có lỗi cửa) và mở Phiên mới cho chính người đó, mốc tính lại từ đầu.
         (Ngoài ra: HOÀN TẤT, hết giờ mở khóa mà cửa chưa mở, admin giải phóng.)
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
@@ -220,8 +221,11 @@ class SessionLogic:
         Quẹt thẻ (chưa xác thực). Trả về:
           verify        : không có Phiên, hoặc người khác quẹt -> lớp ngoài xác thực thẻ; hợp lệ thì
                           (nếu đang có Phiên) end("other_card") rồi open(user)
-          extend        : cùng người -> gia hạn 5 phút, khóa còn hút
-          extend_unlock : cùng người -> gia hạn 5 phút và gửi lại lệnh mở khóa (khóa đã nhả / chưa biết)
+          extend        : cùng người, trước mốc -> gia hạn thêm door_limit_s, khóa còn hút
+          extend_unlock : như extend, và gửi lại lệnh mở khóa (khóa đã nhả / chưa biết)
+          renew         : cùng người, đã quá mốc -> lớp ngoài gọi end("same_card_renew") rồi open(cùng người):
+                          phần trước khi quẹt lại mang Door not closed, Phiên mới tính mốc lại từ đầu
+          renew_unlock  : như renew, và gửi lại lệnh mở khóa
           admin_release : thẻ admin khi Phiên còn ô đỏ -> lớp ngoài gọi end("admin_force")
         """
         code = _norm(card_code)
@@ -230,9 +234,9 @@ class SessionLogic:
         if code in self._admin_cards and self._pending:
             return "admin_release"
         if code == _norm(self._user.get("card_code")):
+            if self._door_ng_at_time(self._clock()):
+                return "renew" if self._relay_on else "renew_unlock"
             if self._door_deadline is not None:
-                if self._door_ng_at is None and self._clock() >= self._door_deadline:
-                    self._door_ng_at = self._door_deadline   # đã quá mốc dù chưa kịp tick: lỗi giữ nguyên
                 self._restart_door_deadline()
             return "extend" if self._relay_on else "extend_unlock"
         if self._takeover_swipe_at is None:

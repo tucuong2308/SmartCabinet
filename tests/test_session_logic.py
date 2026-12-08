@@ -569,29 +569,67 @@ def test_same_person_swiping_before_5_minutes_extends_without_error():
     assert close(logic)["rows"] == [row("open")]
 
 
-def test_same_person_swiping_after_5_minutes_keeps_the_error():
+def same_card_renews(logic, user=USER_A):
+    assert logic.card_swiped(user["card_code"]) in ("renew", "renew_unlock")
+    return logic.end("same_card_renew"), logic.open(user)
+
+
+def test_same_person_swiping_after_5_minutes_starts_a_new_Phiên():
     clock = FakeClock()
     logic = opened(clock=clock)
     logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
     wait(logic, clock, 301)
 
-    logic.card_swiped(USER_A["card_code"])
-    wait(logic, clock, 10)
+    ended, _ = same_card_renews(logic)
 
-    assert logic.door_not_closed
-    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=DNC)]
+    assert ended["rows"] == [row("borrow", "TAG1", "HS-01", ng=DNC)]   # phần trước khi quẹt lại: lỗi cửa
+    assert not logic.door_not_closed
+    assert logic.user["code"] == USER_A["code"]
 
 
-def test_same_person_swiping_just_past_5_minutes_before_any_tick_keeps_the_error():
+def test_new_Phiên_of_same_person_has_no_door_error_if_closed_in_time():
+    clock = FakeClock()
+    wall = FakeWallClock()
+    logic = opened(clock=clock, wall=wall)
+    wait(logic, clock, 301)
+    same_card_renews(logic)
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")
+
+    assert wait(logic, clock, 299) == []
+    rows = close(logic)["rows"]
+    assert [(r["kind"], r["ng_name"]) for r in rows] == [("borrow", "")]
+
+
+def test_new_Phiên_of_same_person_can_pass_its_own_5_minutes():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 301)
+    same_card_renews(logic)
+
+    assert wait(logic, clock, 301) == ["door_alarm"]
+    assert close(logic)["rows"][0]["ng_name"] == DNC
+
+
+def test_same_person_swiping_just_past_5_minutes_before_any_tick_starts_a_new_Phiên():
     clock = FakeClock()
     logic = opened(clock=clock)
     clock.advance(301)                                          # GUI bận, chưa kịp tick
 
-    logic.card_swiped(USER_A["card_code"])
+    ended, _ = same_card_renews(logic)
 
-    assert logic.door_not_closed
-    assert close(logic)["rows"] == [row("open", ng=DNC)]
+    assert ended["rows"] == [row("open", ng=DNC)]
+
+
+def test_same_card_renew_resends_unlock_only_when_lock_released():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 301)
+    logic.relay_changed(True)
+    assert logic.card_swiped(USER_A["card_code"]) == "renew"
+    logic.relay_changed(False)
+    assert logic.card_swiped(USER_A["card_code"]) == "renew_unlock"
 
 
 def test_later_swipe_does_not_move_the_first_pending_takeover_swipe():
