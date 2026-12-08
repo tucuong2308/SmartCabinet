@@ -15,6 +15,7 @@ Bảng lịch sử là nhật ký thao tác: mỗi lần Mượn, mỗi lần Tr
 
 - Dòng Mượn: có `borrowDate`; các cột `return*` để NULL.
 - Dòng Trả: có `returnStatus='Returned'`, `returnDate`, `returnVerifier` (người kiểm tra thiết bị, hiện cố định `175885`); `borrowDate` để NULL.
+- Mọi dòng: `borrower`/`Borrow_Name`/`Code_Solenoid`/`Dept` là người thực sự thao tác (người của Phiên).
 - Dòng Phiên không lấy thiết bị: `controlNo` NULL.
 - Lỗi ghi vào `NGName` (tiếng Anh, cách nhau bởi `, `).
 - Ai đang giữ thiết bị nào thì xem ở bảng current, không suy ra từ lịch sử.
@@ -22,6 +23,6 @@ Bảng lịch sử là nhật ký thao tác: mỗi lần Mượn, mỗi lần Tr
 
 ## Hệ quả
 
-- Phải sửa server: endpoint Trả thêm dòng mới thay vì đóng dòng cũ; các endpoint nhận thêm `NGName` và người trả thực tế; thêm cách ghi dòng Phiên không lấy thiết bị.
+- Phải sửa server: endpoint Trả thêm dòng mới thay vì đóng dòng cũ; các endpoint nhận thêm `NGName`; thêm cách ghi dòng Phiên không lấy thiết bị.
 - Báo cáo hoặc truy vấn ghép cặp mượn–trả phải ghép theo `controlNo` và thời gian, không còn nằm trên một dòng.
 - Bảng có hai kiểu dòng (cũ và mới) cùng tồn tại.

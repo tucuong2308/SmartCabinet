@@ -260,3 +260,8 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
 ### Q40 — Cột `Status_RFID`
 - Trả lời: hiện tại không dùng.
 - **Chốt:** app không ghi cột này.
+
+### Q41 — Ai là người trên dòng trả (`borrower`, `Borrow_Name`, `Code_Solenoid`, `Dept`)?
+- Đề xuất: (a) người thực sự trả (người của phiên); người mượn gốc tra từ dòng mượn trước đó.
+- Trả lời: a.
+- **Chốt:** mọi dòng lịch sử ghi người **thực sự thao tác**. Với "Returned by another person", dòng trả đứng tên người trả; người mượn gốc xem ở dòng mượn trước đó của thiết bị.
