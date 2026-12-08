@@ -951,6 +951,10 @@ class SmartCabinetApp:
                               f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "put_first":
+            print(f"[UHF] Bỏ qua {uhf_id}: vừa quẹt trả, chưa đặt vào ô {device.get('sensor', '')}")
+            self._show_banner(f"↩️ [{device.get('name', 'N/A')}] vừa được TRẢ.\n"
+                              f"Hãy đặt vào ô {device.get('sensor', '')}.", RETURN_BTN_BG, 2500)
         elif decision.reason == "sensor_unknown":
             self._show_banner(f"⚠️ Chưa có tín hiệu cảm biến ô {device.get('sensor', '')}.\n"
                               f"Chưa mượn được [{device.get('name', 'N/A')}], vui lòng báo PIC.", WARN_BG, 3000)
