@@ -1,7 +1,12 @@
+import os
+
 # --- CẤU HÌNH API & TỦ ---
-API_GET_URL = "http://10.0.108.10:99/api.smartcabinet/apiGet"
-API_POST_URL = "http://10.0.108.10:99/api.smartcabinet/apiPost"
-API_PUT_URL = "http://10.0.108.10:99/api.smartcabinet/apiPut"
+# Đặt biến môi trường SMARTCABINET_API_BASE để trỏ sang server khác,
+# VD server giả lập: SMARTCABINET_API_BASE=http://127.0.0.1:8099/api.smartcabinet
+API_BASE = os.environ.get("SMARTCABINET_API_BASE", "http://10.0.108.10:99/api.smartcabinet").rstrip("/")
+API_GET_URL = f"{API_BASE}/apiGet"
+API_POST_URL = f"{API_BASE}/apiPost"
+API_PUT_URL = f"{API_BASE}/apiPut"
 API_TIMEOUT = 5               # giây
 DEFAULT_CABINET_ID = "SmartCabinet1"
 
