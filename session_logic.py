@@ -62,7 +62,10 @@ def status_after(rows, tag, status):
 
 
 def borrower_after(rows, tag, borrower):
-    """Người mượn (mã) của thiết bị `tag` sau khi áp các dòng `rows` lên `borrower` (LENDING_Requester của DB)."""
+    """
+    Người mượn (mã) của thiết bị `tag` sau khi áp các dòng `rows` lên `borrower` (LENDING_Requester của bảng current).
+    Chỉ áp các dòng bảng current chưa biết (chưa gửi), như status_after; còn lại vẫn theo bảng current (ADR 0001).
+    """
     for r in rows:
         if r.get("tag") == tag and r.get("kind") in (ROW_BORROW, ROW_RETURN):
             borrower = (r.get("user") or {}).get("code") if r["kind"] == ROW_BORROW else None
@@ -334,10 +337,13 @@ class SessionLogic:
             if action != BORROW or sensor in self._empty_at_open or self._sensors.get(sensor) != 0:
                 continue
             dev = self._by_sensor[sensor]
-            dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
+            self._mark_borrowed(dev)
             del self._pending[sensor]
             rows.append(self._device_row(ROW_BORROW, dev, NG_TAKEN_WITHOUT_SCAN))
         return rows
+
+    def _mark_borrowed(self, dev):
+        dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
 
     def _device_row(self, kind, dev, ng_name=""):
         return {"kind": kind, "tag": dev["id"], "control_no": dev["name"], "user": dict(self._user),
@@ -457,13 +463,13 @@ class SessionLogic:
         self._recent_tx[tag] = self._clock()
         if action == BORROW:
             self._rows.append(self._device_row(ROW_BORROW, dev))
-            dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
+            self._mark_borrowed(dev)
         else:
             # Trả: người quẹt khác Người mượn -> vẫn nhận trả, dòng đứng tên người thực sự trả
             borrower = _norm(dev.get("borrower"))
             other = bool(borrower) and borrower != _norm(self._user.get("code"))
             self._rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_BY_ANOTHER_PERSON if other else ""))
-            dev["status"], dev["borrower"] = "available", None
+            dev["status"], dev["borrower"] = "available", None   # Trả xong: không còn Người mượn
         if dev["sensor"]:
             self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))

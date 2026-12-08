@@ -55,6 +55,11 @@ def _door_limit_minutes():
     return max(1, DOOR_NG_LIMIT_S // 60)
 
 
+def _requester(item):
+    """Người mượn (LENDING_Requester) của thiết bị theo bảng current, đã áp các dòng chưa gửi."""
+    return (item.get("raw_data") or {}).get("LENDING_Requester")
+
+
 def _sensor_sort_key(code):
     code = str(code or "")
     digits = "".join(ch for ch in code if ch.isdigit())
@@ -812,8 +817,7 @@ class SmartCabinetApp:
         """Đưa danh sách thiết bị (DB) đang hiển thị vào logic Phiên."""
         before = self._session_view()
         new_anomalies = self.session.set_devices(
-            [dict(card["data"], borrower=(card["data"].get("raw_data") or {}).get("LENDING_Requester"))
-             for card in self._card_list])
+            [dict(card["data"], borrower=_requester(card["data"])) for card in self._card_list])
         self._refresh_session_view(before, new_anomalies)
 
     def _announce_anomalies(self, new_anomalies):

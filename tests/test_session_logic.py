@@ -895,3 +895,12 @@ def test_borrower_survives_DB_reload_during_Phiên():
 
     assert logic.device_scanned("TAG1").action == RETURN
     assert [r["ng_name"] for r in close(logic)["rows"]] == ["", ""]
+
+
+def test_return_by_another_person_survives_restart():
+    logic = opened(user=USER_B)
+    logic.device_scanned("TAG2")                                # TAG2 do USER_A mượn
+
+    restored = run_after_restart(logic.snapshot(), sensors=(("S1", 1), ("S2", 1)))   # TAG2 đã đặt lại vào Ô
+
+    assert close(restored)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RBAP)]
