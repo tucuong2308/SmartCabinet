@@ -26,59 +26,48 @@ def audit(event, **data):
         print(f"[AUDIT] Không ghi được file log: {e}")
 
 
-def save_pending_state(state):
-    """state = dict để lưu, hoặc None để xóa."""
+def _write_json(path, data, what):
+    """Ghi nguyên tử (không hỏng file khi mất điện giữa chừng); data rỗng -> xóa file."""
     try:
         with _lock:
-            if not state:
-                if os.path.exists(PENDING_STATE_FILE):
-                    os.remove(PENDING_STATE_FILE)
+            if not data:
+                if os.path.exists(path):
+                    os.remove(path)
                 return
-            tmp = PENDING_STATE_FILE + ".tmp"
+            tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, PENDING_STATE_FILE)  # ghi nguyên tử, không hỏng file khi mất điện giữa chừng
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
     except OSError as e:
-        print(f"[STORAGE] Không lưu được trạng thái Phiên: {e}")
+        print(f"[STORAGE] Không lưu được {what}: {e}")
+
+
+def _read_json(path, what):
+    try:
+        with _lock, open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        print(f"[STORAGE] File {what} bị lỗi, bỏ qua: {e}")
+        return None
+
+
+def save_pending_state(state):
+    """state = dict Phiên đang mở để lưu, hoặc None để xóa."""
+    _write_json(PENDING_STATE_FILE, state, "trạng thái Phiên")
 
 
 def load_pending_state():
-    try:
-        with _lock, open(PENDING_STATE_FILE, "r", encoding="utf-8") as f:
-            state = json.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as e:
-        print(f"[STORAGE] File trạng thái Phiên bị lỗi, bỏ qua: {e}")
-        return None
-
-    # Nội dung Phiên do SessionLogic.restore() kiểm tra
-    return state if isinstance(state, dict) else None
+    state = _read_json(PENDING_STATE_FILE, "trạng thái Phiên")
+    return state if isinstance(state, dict) else None   # nội dung Phiên do SessionLogic.restore() kiểm tra
 
 
 def save_outbox(entries):
-    """Ghi nguyên tử danh sách dòng lịch sử chờ gửi (rỗng -> xóa file)."""
-    try:
-        with _lock:
-            if not entries:
-                if os.path.exists(OUTBOX_FILE):
-                    os.remove(OUTBOX_FILE)
-                return
-            tmp = OUTBOX_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(entries, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, OUTBOX_FILE)
-    except OSError as e:
-        print(f"[STORAGE] Không lưu được outbox: {e}")
+    """Danh sách dòng lịch sử chờ gửi (rỗng -> xóa file)."""
+    _write_json(OUTBOX_FILE, entries, "outbox")
 
 
 def load_outbox():
-    try:
-        with _lock, open(OUTBOX_FILE, "r", encoding="utf-8") as f:
-            entries = json.load(f)
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError) as e:
-        print(f"[STORAGE] File outbox bị lỗi, bỏ qua: {e}")
-        return []
+    entries = _read_json(OUTBOX_FILE, "outbox")
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []

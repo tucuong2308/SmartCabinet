@@ -16,7 +16,6 @@ RETURN = "RETURN"
 ROW_BORROW = "borrow"
 ROW_RETURN = "return"
 ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
-ROW_KINDS = (ROW_BORROW, ROW_RETURN, ROW_OPEN)
 
 _UNKNOWN = object()
 
@@ -305,7 +304,7 @@ class SessionLogic:
     def device_scanned(self, tag):
         """
         Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc).
-        Lý do từ chối: no_session, unknown_tag, repeat_read, take_out_first.
+        Lý do từ chối: no_session, unknown_tag, repeat_read, sensor_unknown, take_out_first.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
@@ -313,13 +312,19 @@ class SessionLogic:
         if dev is None:
             return ScanDecision(False, "unknown_tag")
         # Đầu đọc UHF bắn lại cùng Tem vài lần/giây: không để lần đọc sau TRẢ ngay thiết bị vừa MƯỢN.
+        # Mỗi lần đọc lặp gia hạn cửa sổ: thiết bị còn nằm trước đầu đọc thì vẫn bị bỏ qua.
         last = self._recent_tx.get(tag)
         if last is not None and self._clock() - last < self.repeat_ignore_s:
+            self._recent_tx[tag] = self._clock()
             return ScanDecision(False, "repeat_read", device=dict(dev))
 
         action = BORROW if dev["status"] == "available" else RETURN
-        if action == BORROW and dev["sensor"] and self.sensor_enforce and self._sensors.get(dev["sensor"]) != 0:
-            return ScanDecision(False, "take_out_first", device=dict(dev))   # Ô vẫn có vật
+        if action == BORROW and dev["sensor"] and self.sensor_enforce:
+            value = self._sensors.get(dev["sensor"])
+            if value is None:
+                return ScanDecision(False, "sensor_unknown", device=dict(dev))   # chưa có tín hiệu Cảm biến ô
+            if value == 1:
+                return ScanDecision(False, "take_out_first", device=dict(dev))   # Ô vẫn có vật
 
         self._recent_tx[tag] = self._clock()
         dev["status"] = "borrowed" if action == BORROW else "available"

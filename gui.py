@@ -558,6 +558,11 @@ class SmartCabinetApp:
         rows = [r for r in self.outbox.entries if r.get("cabinet") == self.selected_cabinet] + self.session.rows
         for item in items:
             item["status"] = status_after(rows, item.get("id"), item.get("status", "available"))
+        for r in rows:   # người mượn hiện trên ô "đang mượn"
+            item = next((it for it in items if it.get("id") == r.get("tag")), None)
+            if item is not None and r.get("kind") in ("borrow", "return"):
+                raw = item.setdefault("raw_data", {})
+                raw["LENDING_Requester"] = (r.get("user") or {}).get("code") if r["kind"] == "borrow" else None
         return items
 
     def _go_idle(self):
@@ -735,6 +740,7 @@ class SmartCabinetApp:
         storage.audit("SESSION_OPEN", cabinet=self.selected_cabinet, user=user_info.get("code"),
                       name=user_info.get("name"))
         self._refresh_session_view(before, set())
+        self._persist_pending()   # lưu Phiên ngay, kể cả khi chưa quẹt gì (dòng "mở tủ")
         self.render_action_panel()
         self._reset_session_timer()
 
@@ -829,6 +835,7 @@ class SmartCabinetApp:
         decision = self.session.door_changed(is_open)
         if decision == "opened":
             self._cancel_unlock_timer()
+            self._persist_pending()
         elif decision == "no_session":
             if is_open and changed:
                 storage.audit("DOOR_OPEN_WITHOUT_SESSION", cabinet=self.selected_cabinet)
@@ -878,6 +885,9 @@ class SmartCabinetApp:
             self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "sensor_unknown":
+            self._show_banner(f"⚠️ Chưa có tín hiệu cảm biến ô {device.get('sensor', '')}.\n"
+                              f"Chưa mượn được [{device.get('name', 'N/A')}], vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "take_out_first":
             self._show_banner(f"⚠️ Hãy LẤY [{device.get('name', 'N/A')}] ra khỏi ô {device.get('sensor', '')} "
                               f"trước rồi mới quét!", NOTICE_TITLE_FG, 2500)
@@ -911,12 +921,14 @@ class SmartCabinetApp:
 
     def _on_outbox_flushed(self, result):
         if result.dropped:
-            self._show_banner(f"⚠️ Server từ chối {len(result.dropped)} dòng lịch sử.\nĐã ghi log, vui lòng báo admin.",
+            self._show_banner(f"⚠️ Server từ chối {len(result.dropped)} dòng lịch sử.\nĐã ghi log, vui lòng báo PIC.",
                               WARN_BG, 4500)
         if result.sent or result.dropped:
             self.refresh_api_data(reset_state=False)
         if result.kept:
             self._outbox_timer = self.root.after(OUTBOX_RETRY_MS, self._flush_outbox)
+        elif self.outbox.entries:   # dòng được thêm đúng lúc lượt gửi vừa xong
+            self._flush_outbox()
 
     # ================================================================ ô NOTICE (thông báo / hướng dẫn)
     def _pending_text(self):
@@ -1044,8 +1056,8 @@ class SmartCabinetApp:
             self._bullet(body, f"Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
         self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
-        self._bullet(body, "Mượn: lấy ra rồi quét RFID. Trả: quét RFID rồi đặt vào ô.", bg, NOTICE_TEXT_FG,
-                     NOTICE_ICON)
+        self._bullet(body, "Mượn: lấy ra rồi quẹt thiết bị. Trả: quẹt thiết bị rồi đặt vào ô.", bg,
+                     NOTICE_TEXT_FG, NOTICE_ICON)
         self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
@@ -1075,7 +1087,7 @@ class SmartCabinetApp:
             instruction = f"Quét tem RFID để MƯỢN / TRẢ  •  Ô chờ quét: " \
                           f"{', '.join(sorted(self.pending, key=_sensor_sort_key))}"
         else:
-            instruction = "MƯỢN: lấy thiết bị ra rồi quét RFID.  TRẢ: quét RFID rồi đặt vào đúng ô."
+            instruction = "MƯỢN: lấy thiết bị ra rồi quẹt thiết bị.  TRẢ: quẹt thiết bị rồi đặt vào đúng ô."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
 

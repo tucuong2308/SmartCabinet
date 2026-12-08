@@ -153,9 +153,21 @@ def test_repeat_read_is_ignored_then_scan_returns_it():
     clock.advance(4)
     assert logic.device_scanned("TAG1").reason == "repeat_read"
 
-    clock.advance(2)
+    clock.advance(6)
     decision = logic.device_scanned("TAG1")
     assert decision.accepted and decision.action == RETURN
+
+
+def test_device_held_at_the_reader_keeps_being_ignored():
+    clock = FakeClock()
+    logic = opened(enforce=False, clock=clock)
+    logic.device_scanned("TAG1")
+
+    for _ in range(5):                       # đầu đọc đọc liên tục suốt 20 giây
+        clock.advance(4)
+        assert logic.device_scanned("TAG1").reason == "repeat_read"
+
+    assert [r["kind"] for r in close(logic)["rows"]] == ["borrow"]
 
 
 def test_unknown_tag_is_rejected():
@@ -395,7 +407,8 @@ def test_borrow_rejected_while_Ô_reading_unknown_in_enforce_mode():
     logic = opened()
     logic.forget_sensor_readings()
 
-    assert logic.device_scanned("TAG1").reason == "take_out_first"
+    assert logic.device_scanned("TAG1").reason == "sensor_unknown"
+    assert logic.device_scanned("TAG2").accepted   # Trả không cần biết Ô
 
 
 def test_repeat_read_window_does_not_carry_into_the_next_Phiên():
