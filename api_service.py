@@ -20,6 +20,7 @@ from datetime import datetime
 import requests
 
 from config import API_GET_URL, API_POST_URL, API_PUT_URL, DEFAULT_CABINET_ID, API_TIMEOUT
+import outbox
 import storage
 
 TX_OK = "ok"
@@ -70,8 +71,11 @@ def _error_text(res):
 
 
 def _route_missing(res):
-    """Express trả 404 dạng HTML ("Cannot POST ...") khi server chưa có route -> server bản cũ."""
-    return res is not None and res.status_code == 404 and _json(res) is None
+    """Server chưa có route (bản cũ): Express trả 404 "Cannot POST ..." dạng HTML (server giả lập: dạng JSON)."""
+    if res is None or res.status_code != 404:
+        return False
+    body = _json(res)
+    return body is None or str(body.get("message", "") if isinstance(body, dict) else "").startswith("Cannot ")
 
 
 def _call(method, url, *, params=None, payload=None, retries=0):
@@ -286,3 +290,45 @@ def return_equipment(item_data, user_info):
         storage.audit("RETURN_HISTORY_NOT_FOUND", payload=payload)
         return TX_PARTIAL, f"Đã trả {control_no} nhưng không tìm thấy lịch sử mượn.\nĐã lưu log."
     return TX_OK, f"Trả thành công: {control_no}"
+
+# =================================================================== dòng lịch sử của Phiên (hợp đồng API mới)
+def send_history_row(row, return_verifier):
+    """
+    Gửi một dòng lịch sử của Phiên đã kết thúc (session_logic: kind borrow / return / open) lên server.
+    row có thêm "cabinet" (tên Tủ). Trả về (outbox.OK | outbox.RETRY | outbox.DROP, thông báo):
+      OK    : đã ghi
+      RETRY : mất mạng, 5xx, hoặc server chưa có endpoint mới -> giữ lại để gửi sau
+      DROP  : server từ chối hẳn (400 / 404 / 409) -> không gửi lại
+    """
+    user = row.get("user") or {}
+    payload = {
+        "Code": user.get("code"),
+        "Borrow_Name": user.get("name"),
+        "Code_Solenoid": user.get("card_code"),
+        "Dept": user.get("dept"),
+        "Location": row.get("cabinet"),
+        "time": row.get("time"),
+        "NGName": row.get("ng_name") or None,
+    }
+    kind = row.get("kind")
+    if kind == "borrow":
+        method, url = "POST", f"{API_POST_URL}/borrowEquipment"
+        payload["RFID_codes"] = row.get("tag")
+    elif kind == "return":
+        method, url = "PUT", f"{API_PUT_URL}/updateStatusReturned"
+        payload["RFID_codes"] = row.get("tag")
+        payload["returnVerifier"] = return_verifier
+    elif kind == "open":
+        method, url = "POST", f"{API_POST_URL}/openCabinet"
+    else:
+        return outbox.DROP, f"Kiểu dòng không hợp lệ: {kind!r}"
+
+    # Không tự thử lại ở đây: outbox gửi lại sau; nếu lần trước thực ra đã ghi, server trả 409 -> DROP
+    res, err = _call(method, url, payload=payload)
+    if res is None:
+        return outbox.RETRY, f"Lỗi kết nối: {err}"
+    if res.status_code == 200:
+        return outbox.OK, "OK"
+    if res.status_code >= 500 or _route_missing(res):
+        return outbox.RETRY, _error_text(res)
+    return outbox.DROP, _error_text(res)

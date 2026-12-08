@@ -13,19 +13,19 @@ from config import *
 import api_service
 import storage
 import ui_icons
+from outbox import DROP, RETRY, Outbox
 from cabinet_layout import (CABINET_LAYOUT, GRID_SUBCOLS, GRID_SUBROWS, Slot, display_name,
                             norm_control_no)
-from session_logic import BORROW as ACTION_BORROW, RETURN as ACTION_RETURN, SessionLogic
+from session_logic import BORROW as ACTION_BORROW, RETURN as ACTION_RETURN, SessionLogic, status_after
 
 ACTION_LABEL = {ACTION_BORROW: "MƯỢN", ACTION_RETURN: "TRẢ"}
 
-# Trạng thái hiển thị của 1 ô. Thứ tự ưu tiên (cao -> thấp): processing > taken/placed > anomaly > borrowed/available
+# Trạng thái hiển thị của 1 ô. Thứ tự ưu tiên (cao -> thấp): taken/placed > anomaly > borrowed/available
 CELL_AVAILABLE = "available"
 CELL_BORROWED = "borrowed"
 CELL_TAKEN = "taken"            # trong phiên: thiết bị "available" đã bị LẤY ra -> chờ quét để MƯỢN
 CELL_PLACED = "placed"          # trong phiên: thiết bị "borrowed" đã được ĐẶT vào -> chờ quét để TRẢ
 CELL_ANOMALY = "anomaly"        # ngoài phiên: cảm biến lệch với DB
-CELL_PROCESSING = "processing"  # đang gửi giao dịch lên server
 
 # state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
 CELL_STYLES = {
@@ -34,9 +34,8 @@ CELL_STYLES = {
     CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "blink": True, "legend": "Đã lấy - quét"},
     CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "blink": True, "legend": "Đã đặt - quét"},
     CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "blink": False, "legend": "NG"},
-    CELL_PROCESSING: {"colors": CELL_PROCESSING_COLORS, "blink": False, "legend": "Processing"},
 }
-LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_ANOMALY, CELL_PROCESSING)
+LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_ANOMALY)
 
 HEADER_HEIGHT = 58
 FOOTER_HEIGHT = 22
@@ -180,6 +179,9 @@ class SmartCabinetApp:
         self.session = SessionLogic(SENSOR_ENFORCE, clock=time.monotonic,
                                     repeat_ignore_s=UHF_REPEAT_IGNORE_S, admin_cards=ADMIN_CARD_CODES)
         self.workflow_state = self.STATE_SCAN_CARD   # màn chờ khi KHÔNG có Phiên
+        # Dòng lịch sử của các Phiên đã kết thúc, chờ gửi lên server (lưu file, khôi phục khi khởi động lại)
+        self.outbox = Outbox(entries=storage.load_outbox(), save=storage.save_outbox)
+        self._outbox_timer = None
         self.user_borrowed_count = 0
         self._unassigned_logged = set()
         self._sensor_raw = {}    # Sx -> 0/1 thô mới nhất từ Arduino (chưa qua debounce)
@@ -221,6 +223,7 @@ class SmartCabinetApp:
         self._poll_ui_queue()
         self._blink_loop()
         self.refresh_api_data(reset_state=True)
+        self._flush_outbox()   # dòng lịch sử còn tồn từ lần chạy trước
 
     # ================================================================ trạng thái Phiên (chỉ đọc)
     @property
@@ -236,10 +239,6 @@ class SmartCabinetApp:
     def anomalies(self):
         """Sx lệch với DB khi CHƯA có Phiên (thành ô đỏ khi mở Phiên)."""
         return self.session.anomalies
-
-    @property
-    def processing_uhf(self):
-        return self.session.processing_tag is not None
 
     def _session_view(self):
         return self.pending, self.anomalies
@@ -503,7 +502,7 @@ class SmartCabinetApp:
             self.api_warning_msg = result["warning"]
             self.cabinets_list = result["cabinets"] or []
             self.selected_cabinet = result["cabinet"]
-            self.items_data = result["items"]
+            self.items_data = self._with_unsent_rows(result["items"])
             self.lending_data = result["lending"]
             if in_session and self.current_user:
                 self.user_borrowed_count = self._count_user_borrowed(self.current_user.get("code", ""))
@@ -554,6 +553,13 @@ class SmartCabinetApp:
         self._show_banner("🚪 Vui lòng ĐÓNG CỬA TỦ để kết thúc phiên.", NOTICE_TITLE_FG, 3000)
         self._reset_session_timer(PENDING_REMIND_MS)
 
+    def _with_unsent_rows(self, items):
+        """DB chưa biết các dòng chưa gửi (outbox, Phiên đang mở) -> áp chúng lên trạng thái thiết bị để hiển thị đúng."""
+        rows = [r for r in self.outbox.entries if r.get("cabinet") == self.selected_cabinet] + self.session.rows
+        for item in items:
+            item["status"] = status_after(rows, item.get("id"), item.get("status", "available"))
+        return items
+
     def _go_idle(self):
         self._cancel_session_timer()
         valid = [c for c in self.cabinets_list if c.get("Cabinet")]
@@ -569,21 +575,21 @@ class SmartCabinetApp:
         if decision == "no_session":
             self._go_idle()
             return
-        if decision == "blocked_pending":
-            self._show_banner(
-                f"🚨 Ô [{self._pending_text()}] đang MÀU ĐỎ!\nVui lòng quét UHF RFID thiết bị trước khi kết thúc!",
-                PENDING_BG, 3500)
-            return
         self.end_session("user_finish")
 
     def end_session(self, reason):
-        if self.session.in_session:
-            storage.audit("SESSION_END", reason=reason, cabinet=self.selected_cabinet,
-                          user=(self.current_user or {}).get("code"))
+        was_in_session = self.session.in_session
         self._cancel_session_timer()
         self._cancel_unlock_timer()
         before = self._session_view()
         ended = self.session.end(reason)
+        if was_in_session:
+            rows = [dict(r, cabinet=self.selected_cabinet) for r in ended["rows"]]
+            storage.audit("SESSION_END", reason=reason, cabinet=self.selected_cabinet,
+                          user=(ended["user"] or {}).get("code"),
+                          rows=[(r["kind"], r["control_no"]) for r in rows])
+            self.outbox.add(rows)   # lưu file trước, rồi mới gửi
+            self._flush_outbox()
         self.user_borrowed_count = 0
         self.workflow_state = self.STATE_SCAN_CARD
         self._persist_pending()
@@ -629,13 +635,12 @@ class SmartCabinetApp:
         state = storage.load_pending_state()
         if not state:
             return
-        # File bản cũ lưu "user" / "pending" ngay ở gốc -> vẫn khôi phục được
-        if not self.session.restore(state.get("session", state)):
+        if not self.session.restore(state.get("session")):
             storage.save_pending_state(None)
             return
         self.selected_cabinet = state.get("cabinet") or DEFAULT_CABINET_ID
-        storage.audit("PENDING_RESTORED", cabinet=self.selected_cabinet, user=self.current_user,
-                      pending=self.pending)
+        storage.audit("SESSION_RESTORED", cabinet=self.selected_cabinet, user=self.current_user,
+                      rows=len(self.session.rows))
         self._reset_session_timer(PENDING_REMIND_MS)
 
     # ================================================================ thẻ nhân viên
@@ -830,12 +835,6 @@ class SmartCabinetApp:
                 self._door_alarm = True
                 self._cancel_banner()            # cảnh báo cửa ưu tiên hơn mọi banner đang hiện
                 self.render_action_panel()
-        elif decision == "blocked_pending":
-            storage.audit("DOOR_CLOSED_WITH_PENDING", cabinet=self.selected_cabinet,
-                          user=self.current_user, pending=self.pending)
-            self._show_banner(
-                f"🚨 Cửa đã đóng nhưng ô [{self._pending_text()}] CHƯA quét UHF!\n"
-                f"Vui lòng quét tem thiết bị.", PENDING_BG, 4000)
         elif decision == "end":
             self.end_session("door_closed")
         # "ignored": "CLOSED" khi cửa chưa từng mở trong phiên = báo lại trạng thái/nhiễu
@@ -843,14 +842,8 @@ class SmartCabinetApp:
     # ================================================================ quét UHF thiết bị
     def _on_uhf(self, uhf_id):
         decision = self.session.device_scanned(uhf_id)
-        reason = decision.reason
-        if reason == "no_session":
+        if decision.reason == "no_session":
             print(f"[BỎ QUA UHF] Chưa xác thực mở tủ. Tag: {uhf_id}")
-            return
-        if reason == "same_tag_processing":   # đầu đọc đọc lặp chính tem đang xử lý -> lặng lẽ bỏ qua
-            return
-        if reason == "busy":
-            self._show_banner("⏳ Đang xử lý thiết bị trước, vui lòng chờ...", NOTICE_TITLE_FG, 1500)
             return
 
         self._reset_session_timer()
@@ -858,87 +851,72 @@ class SmartCabinetApp:
             self._show_scan_rejected(decision, uhf_id)
             return
 
+        # Lượt quẹt có hiệu lực ngay; dòng lịch sử được gửi một lần khi Phiên kết thúc
+        action = decision.action
+        user = self.current_user or {}
         card = self.cards[uhf_id]
         item = card["data"]
+        item["status"] = "borrowed" if action == ACTION_BORROW else "available"
+        raw = item.setdefault("raw_data", {})   # để ô "đang mượn" hiện đúng người mượn ngay
+        raw["LENDING_Requester"] = user.get("code") if action == ACTION_BORROW else None
+        self.user_borrowed_count = max(0, self.user_borrowed_count + (1 if action == ACTION_BORROW else -1))
+        storage.audit("SCAN", action=action, device=item.get("name"), tag=uhf_id, sensor=item.get("sensor"),
+                      user=user.get("code"))
+        self._persist_pending()
         self._paint_card(card)
-        self.render_action_panel()
-        if self.lbl_door_instruction is not None:
-            self.lbl_door_instruction.config(
-                text=f"⏳ Đang xác thực thiết bị: {item.get('name', 'N/A')} ({item.get('sensor') or '-'})...")
-
-        threading.Thread(
-            target=self._uhf_transaction_worker,
-            args=(item, dict(self.current_user), decision.action, self.selected_cabinet),
-            daemon=True
-        ).start()
+        self.update_summary()
+        if action == ACTION_BORROW:
+            self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}", RETURN_BTN_BG, 2200)
+        else:
+            where = f" vào ô {item['sensor']}" if item.get("sensor") else ""
+            self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.",
+                              RETURN_BTN_BG, 2500)
 
     def _show_scan_rejected(self, decision, uhf_id):
         device = decision.device or {}
-        eq_name = device.get("name", "N/A")
-        sensor_name = device.get("sensor", "")
         if decision.reason == "unknown_tag":
             self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
         elif decision.reason == "repeat_read":
-            print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa giao dịch xong)")
+            print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
         elif decision.reason == "take_out_first":
-            self._show_banner(f"⚠️ Hãy LẤY [{eq_name}] ra khỏi ô {sensor_name} trước rồi mới quét!",
-                              NOTICE_TITLE_FG, 2500)
-        elif decision.reason == "place_first":
-            self._show_banner(f"⚠️ Hãy ĐẶT [{eq_name}] vào ô {sensor_name} trước rồi mới quét!",
-                              NOTICE_TITLE_FG, 2500)
-        elif decision.reason == "already_borrowed":
-            self._show_banner(f"⚠️ Thiết bị [{eq_name}] đang ở trạng thái ĐÃ MƯỢN!", NOTICE_TITLE_FG, 2500)
-        elif decision.reason == "not_borrowed":
-            self._show_banner(f"⚠️ Thiết bị [{eq_name}] đang sẵn sàng trong tủ (Chưa được mượn)!",
-                              NOTICE_TITLE_FG, 2500)
+            self._show_banner(f"⚠️ Hãy LẤY [{device.get('name', 'N/A')}] ra khỏi ô {device.get('sensor', '')} "
+                              f"trước rồi mới quét!", NOTICE_TITLE_FG, 2500)
 
-    def _uhf_transaction_worker(self, item, user_info, action, cabinet_id):
-        try:
-            if action == ACTION_BORROW:
-                tx_status, msg = api_service.borrow_equipment(item, user_info, cabinet_id)
-            else:
-                tx_status, msg = api_service.return_equipment(item, user_info)
-        except Exception as e:
-            traceback.print_exc()
-            tx_status, msg = api_service.TX_FAIL, f"Lỗi hệ thống: {e}"
-        self._post(self._on_uhf_transaction_done, tx_status, msg, item, action, user_info)
+    # ================================================================ gửi dòng lịch sử (outbox)
+    def _flush_outbox(self):
+        """Gửi các dòng lịch sử đang chờ ở luồng nền; còn tồn thì hẹn gửi lại."""
+        if self._outbox_timer is not None:
+            try:
+                self.root.after_cancel(self._outbox_timer)
+            except Exception:
+                pass
+            self._outbox_timer = None
+        if self.outbox.entries:
+            threading.Thread(target=self._outbox_worker, daemon=True).start()
 
-    def _on_uhf_transaction_done(self, tx_status, msg, item, action, user_info):
-        sensor_name = item.get("sensor", "")
-        tag = item.get("id", "")
-        ok = tx_status in (api_service.TX_OK, api_service.TX_PARTIAL)
-        self.session.transaction_done(tag, action, ok)   # ô đỏ đã quét xong -> hết đỏ
+    def _outbox_worker(self):
+        def send(row):
+            try:
+                outcome, msg = api_service.send_history_row(row, RETURN_VERIFIER)
+            except Exception:
+                traceback.print_exc()
+                return RETRY
+            if outcome == DROP:
+                storage.audit("HISTORY_ROW_REJECTED", row=row, error=msg)
+            return outcome
 
-        if ok:
-            item["status"] = "borrowed" if action == ACTION_BORROW else "available"
-            if self.current_user:
-                delta = 1 if action == ACTION_BORROW else -1
-                self.user_borrowed_count = max(0, self.user_borrowed_count + delta)
-            storage.audit("TRANSACTION", action=action, result=tx_status, device=item.get("name"),
-                          tag=item.get("id"), sensor=sensor_name, user=user_info.get("code"))
+        result = self.outbox.flush(send)
+        if result is not None:
+            self._post(self._on_outbox_flushed, result)
 
-            card = self.sensor_cards.get(sensor_name) or self.cards.get(tag)
-            if card:
-                card["data"]["status"] = item["status"]
-                raw = card["data"].setdefault("raw_data", {})   # để ô "đang mượn" hiện đúng người mượn ngay
-                raw["LENDING_Requester"] = user_info.get("code") if action == ACTION_BORROW else None
-                self._paint_card(card)
-            self._persist_pending()
-            self.update_summary()
-
-            if tx_status == api_service.TX_OK:
-                self._show_banner(f"✅ {msg}", RETURN_BTN_BG, 2200)
-            else:
-                self._show_banner(f"⚠️ {msg}", WARN_BG, 4500)
+    def _on_outbox_flushed(self, result):
+        if result.dropped:
+            self._show_banner(f"⚠️ Server từ chối {len(result.dropped)} dòng lịch sử.\nĐã ghi log, vui lòng báo admin.",
+                              WARN_BG, 4500)
+        if result.sent or result.dropped:
             self.refresh_api_data(reset_state=False)
-        else:
-            card = self.cards.get(tag)
-            if card:
-                self._paint_card(card)   # bỏ màu tím "đang xử lý"
-            self._show_banner(f"❌ {msg}", EXIT_BG, 3000)
-
-        if self.session.in_session:
-            self._reset_session_timer()
+        if result.kept:
+            self._outbox_timer = self.root.after(OUTBOX_RETRY_MS, self._flush_outbox)
 
     # ================================================================ ô NOTICE (thông báo / hướng dẫn)
     def _pending_text(self):
@@ -1066,7 +1044,8 @@ class SmartCabinetApp:
             self._bullet(body, f"Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
         self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
-        self._bullet(body, "Lấy / đặt thiết bị rồi quét RFID để mượn / trả.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Mượn: lấy ra rồi quét RFID. Trả: quét RFID rồi đặt vào ô.", bg, NOTICE_TEXT_FG,
+                     NOTICE_ICON)
         self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
@@ -1090,24 +1069,19 @@ class SmartCabinetApp:
             font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w"
         ).pack(fill=tk.X, pady=(0, 2))
 
-        if self.processing_uhf:
-            instruction = "Đang xử lý giao dịch..."
-        elif alert:
+        if alert:
             instruction = f"Ô [{self._pending_text()}] ĐANG CHỜ QUÉT UHF RFID!"
         elif self.pending:
             instruction = f"Quét tem RFID để MƯỢN / TRẢ  •  Ô chờ quét: " \
                           f"{', '.join(sorted(self.pending, key=_sensor_sort_key))}"
         else:
-            instruction = "Lấy thiết bị để MƯỢN / đặt vào đúng ô để TRẢ, rồi quét RFID."
+            instruction = "MƯỢN: lấy thiết bị ra rồi quét RFID.  TRẢ: quét RFID rồi đặt vào đúng ô."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
 
     # ================================================================ lưới thiết bị (Cabinet Layout)
     def _cell_state(self, item):
         """Một hàm duy nhất quyết định trạng thái hiển thị của ô (thứ tự ưu tiên xem CELL_STYLES)."""
-        processing_tag = self.session.processing_tag
-        if processing_tag and item.get("id") == processing_tag:
-            return CELL_PROCESSING
         sensor = item.get("sensor", "")
         action = self.pending.get(sensor) if sensor else None
         if action == ACTION_BORROW:

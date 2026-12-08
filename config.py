@@ -30,8 +30,13 @@ DOOR_UNLOCK_TIMEOUT_MS = 15000
 UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng phần cứng
 
 # --- LƯU TRẠNG THÁI & NHẬT KÝ ---
-PENDING_STATE_FILE = "pending_state.json"   # Lưu trạng thái Phiên (ô đỏ) để không mất khi app khởi động lại
+PENDING_STATE_FILE = "pending_state.json"   # Phiên đang mở (người, các lượt quẹt) để không mất khi app khởi động lại
 AUDIT_LOG_FILE = "audit_log.jsonl"          # Nhật ký sự kiện (mở phiên, bất thường, giao dịch lỗi...)
+OUTBOX_FILE = "outbox.json"                 # Dòng lịch sử của các Phiên đã kết thúc, chưa gửi được lên server
+OUTBOX_RETRY_MS = 60000                     # Gửi lại dòng lịch sử còn tồn sau mỗi khoảng này
+
+# --- LỊCH SỬ MƯỢN / TRẢ ---
+RETURN_VERIFIER = "175885"   # returnVerifier trên dòng Trả: mã người kiểm tra thiết bị (cố định)
 
 # --- CẤU HÌNH PHẦN CỨNG (GPIO & SERIAL ARDUINO) ---
 WIEGAND_GPIO_0 = 23

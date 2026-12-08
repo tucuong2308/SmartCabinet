@@ -1,7 +1,8 @@
 """
 Lưu trạng thái Phiên xuống đĩa và ghi nhật ký sự kiện (audit log).
-- Trạng thái Phiên (SessionLogic.snapshot()) được lưu để khi app khởi động lại
-  không mất dấu thiết bị đã lấy ra mà chưa quét.
+- Trạng thái Phiên đang mở (SessionLogic.snapshot()) được lưu để khi app khởi động lại
+  không mất các lượt quẹt chưa gửi.
+- Outbox: dòng lịch sử của các Phiên đã kết thúc mà chưa gửi được lên server.
 - Audit log (JSON Lines) để admin tra cứu các sự kiện bất thường / giao dịch ghi thiếu.
 """
 import json
@@ -9,7 +10,7 @@ import os
 import threading
 from datetime import datetime
 
-from config import PENDING_STATE_FILE, AUDIT_LOG_FILE
+from config import PENDING_STATE_FILE, AUDIT_LOG_FILE, OUTBOX_FILE
 
 _lock = threading.Lock()
 
@@ -53,3 +54,31 @@ def load_pending_state():
 
     # Nội dung Phiên do SessionLogic.restore() kiểm tra
     return state if isinstance(state, dict) else None
+
+
+def save_outbox(entries):
+    """Ghi nguyên tử danh sách dòng lịch sử chờ gửi (rỗng -> xóa file)."""
+    try:
+        with _lock:
+            if not entries:
+                if os.path.exists(OUTBOX_FILE):
+                    os.remove(OUTBOX_FILE)
+                return
+            tmp = OUTBOX_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, OUTBOX_FILE)
+    except OSError as e:
+        print(f"[STORAGE] Không lưu được outbox: {e}")
+
+
+def load_outbox():
+    try:
+        with _lock, open(OUTBOX_FILE, "r", encoding="utf-8") as f:
+            entries = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        print(f"[STORAGE] File outbox bị lỗi, bỏ qua: {e}")
+        return []
+    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []

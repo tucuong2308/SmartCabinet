@@ -1,48 +1,72 @@
 """
 Logic Phiên của Tủ, tách khỏi giao diện.
 
-Module thuần Python: không import Tkinter, phần cứng hay HTTP. Đồng hồ (giây, đơn điệu) được truyền vào.
+Module thuần Python: không import Tkinter, phần cứng hay HTTP. Đồng hồ được truyền vào.
 Lớp ngoài (gui.py) chuyển sự kiện phần cứng vào đây rồi thực hiện quyết định trả về
-(hiện thông báo, gửi giao dịch, gửi lệnh mở khóa, kết thúc Phiên).
+(hiện thông báo, gửi lệnh mở khóa, kết thúc Phiên, gửi các dòng lịch sử).
 """
 import time
 from dataclasses import dataclass
+from datetime import datetime
 
 BORROW = "BORROW"
 RETURN = "RETURN"
+
+# Kiểu dòng lịch sử (ADR 0001: mượn, trả, và Phiên không lấy thiết bị là các dòng riêng)
+ROW_BORROW = "borrow"
+ROW_RETURN = "return"
+ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
+ROW_KINDS = (ROW_BORROW, ROW_RETURN, ROW_OPEN)
+
 _UNKNOWN = object()
 
 
 @dataclass
 class ScanDecision:
-    """Kết quả một lượt Quẹt thiết bị. accepted -> lớp ngoài gửi giao dịch `action` cho `device`."""
+    """Kết quả một lượt Quẹt thiết bị. accepted -> đã ghi nhận `action` cho `device` trong Phiên."""
     accepted: bool
     reason: str = ""
     action: str = None
     device: dict = None
 
 
+def wall_time():
+    """Giờ địa phương của Tủ, theo định dạng của hợp đồng API."""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _norm(code):
     return str(code or "").strip().upper()
 
 
+def status_after(rows, tag, status):
+    """Trạng thái của thiết bị `tag` sau khi áp các dòng lịch sử `rows` (theo thứ tự) lên `status`."""
+    for r in rows:
+        if r.get("tag") == tag and r.get("kind") in (ROW_BORROW, ROW_RETURN):
+            status = "borrowed" if r["kind"] == ROW_BORROW else "available"
+    return status
+
+
 class SessionLogic:
     """
-    Trạng thái và quy tắc của Phiên (hành vi hiện tại của tủ):
+    Trạng thái và quy tắc của Phiên:
       - Quẹt thẻ khi chưa có Phiên -> xác thực -> open(). Trong Phiên, thẻ khác bị chặn.
-      - Trong Phiên, Ô lệch DB thành ô đỏ chờ Quẹt thiết bị: thiết bị sẵn sàng bị lấy ra -> MƯỢN,
-        thiết bị đang mượn được đặt vào -> TRẢ; đặt lại / lấy lại thì hủy.
-      - sensor_enforce=True: chỉ chấp nhận quẹt khi Ô của thiết bị đang đỏ; còn ô đỏ thì không kết thúc Phiên.
-        sensor_enforce=False (demo) hoặc thiết bị không có Cảm biến ô: mượn/trả theo trạng thái DB.
-      - Ngoài Phiên, Ô lệch DB là "anomaly" (cảnh báo); mở Phiên thì chuyển thành ô đỏ.
+      - Mượn: lấy thiết bị ra rồi Quẹt thiết bị. Ô vẫn có vật -> từ chối ("hãy lấy ra trước"), không ghi gì.
+        Trả: Quẹt thiết bị đang mượn -> chấp nhận ngay, rồi đặt vào Ô.
+      - Lượt quẹt được chấp nhận ngay, nhưng dòng lịch sử chỉ được trả ra một lần khi Phiên kết thúc (end()).
+        Phiên không mượn / trả gì -> một dòng "mở tủ".
+      - sensor_enforce=False (demo) hoặc thiết bị không có Cảm biến ô: mượn/trả theo trạng thái DB.
+      - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
       - Phiên kết thúc khi cửa đóng (hoặc HOÀN TẤT, hết giờ mở khóa mà cửa chưa mở, admin giải phóng).
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
-    def __init__(self, sensor_enforce, clock=time.monotonic, repeat_ignore_s=5, admin_cards=()):
+    def __init__(self, sensor_enforce, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5,
+                 admin_cards=()):
         self.sensor_enforce = sensor_enforce
         self.repeat_ignore_s = repeat_ignore_s
-        self._clock = clock
+        self._clock = clock            # giây, đơn điệu: chống đọc lặp
+        self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
         self._admin_cards = {_norm(c) for c in admin_cards if _norm(c)}
 
         self._by_tag = {}           # Tem -> thiết bị {id, sensor, status, name}
@@ -50,16 +74,17 @@ class SessionLogic:
         self._sensors = {}          # Ô -> 0/1 (đã lọc nhiễu; 1 = có vật)
         self._anomalies = set()     # Ô lệch DB khi chưa có Phiên
         self._fw_reports_door = False   # firmware có báo trạng thái cửa / relay không
-        self._recent_tx = {}        # Tem -> giờ (clock) giao dịch xong, để bỏ qua đọc lặp
+        self._recent_tx = {}        # Tem -> giờ (clock) lượt quẹt được chấp nhận, để bỏ qua đọc lặp
 
         self._reset_phien(user=None)
 
-    def _reset_phien(self, user, pending=None):
+    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
-        self._pending = dict(pending or {})   # Ô -> BORROW/RETURN (ô đỏ)
-        self._door_opened = False   # cửa đã thực sự mở trong Phiên này chưa
-        self._processing = None     # (Tem, action) của giao dịch đang gửi
+        self._opened_at = opened_at     # giờ mở tủ (wall clock)
+        self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
+        self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
+        self._pending = {}              # Ô -> BORROW/RETURN (ô đỏ)
         self._pending_reminded = False
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
@@ -73,7 +98,7 @@ class SessionLogic:
 
     @property
     def pending(self):
-        """Ô -> BORROW/RETURN: Ô lệch DB trong Phiên, đang chờ Quẹt thiết bị (ô đỏ)."""
+        """Ô -> BORROW/RETURN: Ô lệch DB trong Phiên mà thiết bị chưa được quẹt (ô đỏ)."""
         return dict(self._pending)
 
     @property
@@ -82,22 +107,27 @@ class SessionLogic:
         return set(self._anomalies)
 
     @property
-    def processing_tag(self):
-        return self._processing[0] if self._processing else None
+    def rows(self):
+        """Dòng mượn / trả đã ghi nhận trong Phiên đang mở (chưa gửi)."""
+        return [dict(r) for r in self._rows]
 
     def sensor_value(self, sensor):
         return self._sensors.get(sensor)
 
     # ------------------------------------------------------------ dữ liệu thiết bị
     def set_devices(self, devices):
-        """Danh sách thiết bị của Tủ (sau mỗi lần tải DB). Trả về tập Ô vừa thành anomaly."""
+        """
+        Danh sách thiết bị của Tủ (sau mỗi lần tải DB). Các lượt quẹt của Phiên đang mở được áp lên trạng thái DB.
+        Trả về tập Ô vừa thành anomaly.
+        """
         self._by_tag = {}
         self._by_sensor = {}
         for d in devices:
-            dev = {"id": d.get("id"), "sensor": d.get("sensor") or "",
-                   "status": d.get("status", "available"), "name": d.get("name")}
-            if dev["id"]:
-                self._by_tag[dev["id"]] = dev
+            tag = d.get("id")
+            dev = {"id": tag, "sensor": d.get("sensor") or "", "name": d.get("name"),
+                   "status": status_after(self._rows, tag, d.get("status", "available"))}
+            if tag:
+                self._by_tag[tag] = dev
             if dev["sensor"]:
                 self._by_sensor[dev["sensor"]] = dev   # một Ô gán cho nhiều thiết bị: cái sau thắng
         # Bỏ ô đỏ / anomaly của Ô không còn gán thiết bị nào
@@ -115,7 +145,7 @@ class SessionLogic:
         return self._anomalies - before
 
     def forget_sensor_readings(self):
-        """Mất kết nối Mega: không còn biết trạng thái Ô. Ô đỏ trong Phiên vẫn giữ (an toàn)."""
+        """Mất kết nối Mega: không còn biết trạng thái Ô. Ô đỏ trong Phiên vẫn giữ."""
         self._sensors.clear()
         self._anomalies.clear()
 
@@ -125,6 +155,8 @@ class SessionLogic:
         value = self._sensors.get(sensor)
         if dev is None or value is None:
             return _UNKNOWN
+        if any(r.get("tag") == dev["id"] for r in self._rows):
+            return None   # đã quẹt trong Phiên này: không còn là ô chờ quẹt
         if dev["status"] == "available" and value == 0:
             return BORROW
         if dev["status"] == "borrowed" and value == 1:
@@ -172,30 +204,33 @@ class SessionLogic:
 
     def open(self, user):
         """Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ."""
-        self._reset_phien(user)
+        self._reset_phien(user, opened_at=self._wall_clock())
+        self._recent_tx.clear()   # chống đọc lặp chỉ trong một Phiên: người sau quẹt ngay được
         self._reconcile()
 
     def end(self, reason):
         """
-        Kết thúc Phiên. Trả về {"reason", "user", "pending", "new_anomalies"}:
-        ô đỏ còn lại (VD admin giải phóng, chế độ demo) trở thành anomaly ngoài Phiên.
+        Kết thúc Phiên. Trả về {"reason", "user", "pending", "rows", "new_anomalies"}.
+        rows: các dòng lịch sử cần ghi, theo thứ tự; Phiên không mượn / trả gì -> một dòng "mở tủ".
+        reason "door_not_opened" (tủ chưa từng mở) -> không ghi dòng nào.
+        Ô đỏ còn lại trở thành anomaly ngoài Phiên.
         """
-        ended = {"reason": reason, "user": self.user, "pending": self.pending}
+        rows = self.rows
+        if self.in_session and not rows and reason != "door_not_opened":
+            rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
+                     "time": self._opened_at, "ng_name": ""}]
+        ended = {"reason": reason, "user": self.user, "pending": self.pending, "rows": rows}
         self._reset_phien(user=None)
         ended["new_anomalies"] = self._reconcile()
         return ended
 
-    def _blocked_by_pending(self):
-        return bool(self._pending) and self.sensor_enforce
-
     def door_changed(self, is_open):
         """
         Trả về:
-          opened          : cửa mở trong Phiên (lớp ngoài hủy hẹn giờ mở khóa)
-          no_session      : cửa đổi trạng thái khi không có Phiên
-          ignored         : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu)
-          blocked_pending : cửa đóng nhưng còn ô đỏ (sensor_enforce) -> Phiên tiếp tục
-          end             : cửa đóng -> kết thúc Phiên
+          opened     : cửa mở trong Phiên (lớp ngoài hủy hẹn giờ mở khóa)
+          no_session : cửa đổi trạng thái khi không có Phiên
+          ignored    : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu)
+          end        : cửa đóng -> kết thúc Phiên
         """
         if is_open:
             self._fw_reports_door = True
@@ -206,7 +241,7 @@ class SessionLogic:
             return "opened"
         if self._fw_reports_door and not self._door_opened:
             return "ignored"
-        return "blocked_pending" if self._blocked_by_pending() else "end"
+        return "end"
 
     def relay_changed(self, is_on):
         """Khóa nhả (relay tắt) mà cửa chưa mở trong Phiên -> xử lý như hết giờ mở khóa."""
@@ -216,31 +251,27 @@ class SessionLogic:
         return self.unlock_timed_out()
 
     def unlock_timed_out(self):
-        """Đã gửi lệnh mở khóa mà cửa không mở. "end" -> kết thúc Phiên để quét thẻ lại được."""
+        """Đã gửi lệnh mở khóa mà cửa không mở. "end" -> kết thúc Phiên ("door_not_opened")."""
         if not self.in_session or self._door_opened:
             return None
         if not self._fw_reports_door:
             return None   # firmware cũ không báo cửa mở -> không biết cửa đã mở hay chưa
-        if self._blocked_by_pending():
-            return None
         return "end"
 
     def finish_requested(self):
-        """Nút HOÀN TẤT: no_session / blocked_pending / end."""
-        if not self.in_session:
-            return "no_session"
-        return "blocked_pending" if self._blocked_by_pending() else "end"
+        """Nút HOÀN TẤT: no_session / end."""
+        return "end" if self.in_session else "no_session"
 
     def session_timed_out(self):
         """
         Hết giờ không thao tác. Phiên không tự kết thúc, chỉ nhắc:
-          remind_pending_first / remind_pending : còn ô đỏ (lần đầu -> lớp ngoài ghi audit)
+          remind_pending_first / remind_pending : còn ô đỏ ở chế độ có cảm biến (lần đầu -> lớp ngoài ghi audit)
           remind_close_door                     : nhắc đóng cửa
           no_session
         """
         if not self.in_session:
             return "no_session"
-        if self._blocked_by_pending():
+        if self._pending and self.sensor_enforce:
             first = not self._pending_reminded
             self._pending_reminded = True
             return "remind_pending_first" if first else "remind_pending"
@@ -248,39 +279,36 @@ class SessionLogic:
 
     # ------------------------------------------------------------ lưu / khôi phục
     def snapshot(self):
-        """
-        Trạng thái Phiên cần lưu xuống đĩa (dict JSON được), hoặc None nếu không cần lưu.
-        Chỉ lưu khi Phiên còn ô đỏ ở chế độ có cảm biến: app khởi động lại không mất dấu thiết bị chưa quẹt.
-        """
-        if not (self.in_session and self._blocked_by_pending()):
+        """Trạng thái Phiên đang mở (dict JSON được) để lưu xuống đĩa, hoặc None nếu không có Phiên."""
+        if not self.in_session:
             return None
-        return {"user": dict(self._user), "pending": dict(self._pending)}
+        return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
+                "door_opened": self._door_opened}
 
     def restore(self, state):
         """Khôi phục Phiên từ snapshot(). Trả về True nếu đã khôi phục."""
-        if not self.sensor_enforce or not isinstance(state, dict):
+        if not isinstance(state, dict):
             return False
-        user, pending = state.get("user"), state.get("pending")
-        if not isinstance(user, dict) or not isinstance(pending, dict):
+        user, rows = state.get("user"), state.get("rows")
+        if not isinstance(user, dict) or not isinstance(rows, list):
             return False
-        pending = {str(k).upper(): v for k, v in pending.items() if v in (BORROW, RETURN)}
-        if not pending:
+        if not all(isinstance(r, dict) and r.get("kind") in (ROW_BORROW, ROW_RETURN) for r in rows):
             return False
-        self._reset_phien(user, pending)
+        self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
+                          door_opened=bool(state.get("door_opened")))
+        for dev in self._by_tag.values():
+            dev["status"] = status_after(self._rows, dev["id"], dev["status"])
+        self._reconcile()
         return True
 
     # ------------------------------------------------------------ Quẹt thiết bị
     def device_scanned(self, tag):
         """
-        Lượt Quẹt thiết bị. Chấp nhận -> Phiên ghi nhận giao dịch đang gửi cho tới transaction_done().
-        Lý do từ chối: no_session, same_tag_processing, busy, unknown_tag, repeat_read,
-        take_out_first, place_first, already_borrowed, not_borrowed.
+        Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc).
+        Lý do từ chối: no_session, unknown_tag, repeat_read, take_out_first.
         """
-        if self._user is None:
+        if not self.in_session:
             return ScanDecision(False, "no_session")
-        if self._processing is not None:
-            same = self._processing[0] == tag
-            return ScanDecision(False, "same_tag_processing" if same else "busy")
         dev = self._by_tag.get(tag)
         if dev is None:
             return ScanDecision(False, "unknown_tag")
@@ -289,35 +317,15 @@ class SessionLogic:
         if last is not None and self._clock() - last < self.repeat_ignore_s:
             return ScanDecision(False, "repeat_read", device=dict(dev))
 
-        if dev["sensor"] and self.sensor_enforce:
-            action = self._pending.get(dev["sensor"])
-            if action is None:   # bắt buộc phải lấy/đặt thật (ô đỏ) rồi mới quẹt
-                reason = "take_out_first" if dev["status"] == "available" else "place_first"
-                return ScanDecision(False, reason, device=dict(dev))
-        else:   # không có Cảm biến ô hoặc chế độ demo: mượn/trả theo trạng thái DB
-            action = BORROW if dev["status"] == "available" else RETURN
+        action = BORROW if dev["status"] == "available" else RETURN
+        if action == BORROW and dev["sensor"] and self.sensor_enforce and self._sensors.get(dev["sensor"]) != 0:
+            return ScanDecision(False, "take_out_first", device=dict(dev))   # Ô vẫn có vật
 
-        if action == BORROW and dev["status"] != "available":
-            return ScanDecision(False, "already_borrowed", device=dict(dev))
-        if action == RETURN and dev["status"] != "borrowed":
-            return ScanDecision(False, "not_borrowed", device=dict(dev))
-
-        self._processing = (tag, action)
-        return ScanDecision(True, action=action, device=dict(dev))
-
-    def transaction_done(self, tag, action, ok):
-        """
-        Giao dịch `action` cho Tem `tag` đã có kết quả (có thể về sau khi Phiên đã kết thúc).
-        ok=False: trạng thái thiết bị không đổi.
-        """
-        self._processing = None
-        if not ok:
-            return
         self._recent_tx[tag] = self._clock()
-        dev = self._by_tag.get(tag)
-        if dev is None:
-            return
         dev["status"] = "borrowed" if action == BORROW else "available"
+        self._rows.append({"kind": ROW_BORROW if action == BORROW else ROW_RETURN, "tag": tag,
+                           "control_no": dev["name"], "user": dict(self._user),
+                           "time": self._wall_clock(), "ng_name": ""})
         if dev["sensor"]:
-            self._pending.pop(dev["sensor"], None)
-            self._apply_sensor(dev["sensor"])   # VD quét trước khi lấy ra (demo) -> ô vẫn đỏ đến khi lấy
+            self._apply_sensor(dev["sensor"])
+        return ScanDecision(True, action=action, device=dict(dev))
