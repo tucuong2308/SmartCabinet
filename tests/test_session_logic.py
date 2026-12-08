@@ -296,14 +296,68 @@ def test_Ô_mismatch_outside_Phiên_is_anomaly_then_red_Ô_in_Phiên():
     assert logic.pending == {"S1": BORROW}
 
 
-def test_unscanned_taken_device_becomes_anomaly_after_Phiên_ends():
+TWS = "Taken without scan"
+
+
+def test_borrow_3_taken_without_scan_is_borrowed_by_the_Phiên_person():
     logic = opened()
+    logic.sensor_changed("S1", 0)                               # lấy thiết bị ra, không quẹt
+
+    ended = close(logic)
+
+    assert ended["rows"] == [row("borrow", "TAG1", "HS-01", ng=TWS)]
+    assert ended["errors"] == [TWS]
+    assert ended["new_anomalies"] == set()                      # bảng current: đang mượn -> Ô trống là đúng
+    logic.open(USER_B)
+    logic.door_changed(True)
+    assert logic.device_scanned("TAG1").action == RETURN
+
+
+def test_borrow_4_taken_without_scan_and_door_not_closed():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    wait(logic, clock, 301)
+
+    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=f"{TWS}, {DNC}")]
+
+
+def test_taken_without_scan_comes_after_scanned_rows():
+    logic = opened()
+    logic.device_scanned("TAG2")                                # trả TAG2
+    logic.sensor_changed("S1", 0)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02"), row("borrow", "TAG1", "HS-01", ng=TWS)]
+
+
+def test_taken_and_put_back_without_scan_writes_nothing():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+    logic.sensor_changed("S1", 1)
+
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_lock_released_without_door_opening_charges_no_taken_without_scan():
+    logic = make()
+    logic.door_changed(False)
+    logic.sensor_changed("S1", 0)                               # Ô đã trống từ trước
+    logic.open(USER_A)
+
+    assert logic.relay_changed(False) == "end"
+    ended = logic.end("door_not_opened")
+    assert ended["rows"] == []
+    assert ended["new_anomalies"] == {"S1"}
+
+
+def test_without_sensor_enforce_empty_Ô_stays_anomaly():
+    logic = opened(enforce=False)
     logic.sensor_changed("S1", 0)
 
     ended = close(logic)
 
+    assert ended["rows"] == [row("open")]
     assert ended["new_anomalies"] == {"S1"}
-    assert logic.pending == {}
 
 
 def test_borrowed_device_with_empty_Ô_is_no_anomaly_after_Phiên():
@@ -328,12 +382,12 @@ def test_reloaded_db_data_keeps_scans_of_the_open_Phiên():
 
 
 # ---------------------------------------------------------------- lưu / khôi phục Phiên
-def run_after_restart(saved, scans_after=()):
+def run_after_restart(saved, scans_after=(), sensors=(("S1", 0), ("S2", 1))):
     restored = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
     assert restored.restore(json.loads(json.dumps(saved)))
     restored.set_devices(devices())          # dữ liệu DB tải sau khi khởi động
-    restored.sensor_changed("S1", 0)
-    restored.sensor_changed("S2", 1)
+    for sensor, value in sensors:
+        restored.sensor_changed(sensor, value)
     for tag in scans_after:
         restored.device_scanned(tag)
     return restored
@@ -376,7 +430,7 @@ def test_restored_Phiên_without_scans_still_writes_open_row_with_original_time(
     logic.open(USER_A)
     logic.door_changed(True)
 
-    restored = run_after_restart(logic.snapshot())
+    restored = run_after_restart(logic.snapshot(), sensors=(("S1", 1), ("S2", 0)))   # không ai lấy gì
 
     assert close(restored)["rows"] == [row("open", time="2026-12-08 08:05:00")]
 

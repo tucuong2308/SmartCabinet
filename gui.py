@@ -609,6 +609,7 @@ class SmartCabinetApp:
                           user=(ended["user"] or {}).get("code"),
                           rows=[(r["kind"], r["control_no"]) for r in rows])
             self.outbox.add(rows)   # lưu file trước, rồi mới gửi
+            self._with_unsent_rows(self.items_data)   # dòng sinh lúc kết thúc (Taken without scan) -> đang mượn
             self._flush_outbox()
             user = ended["user"] or {}
             self._last_phien_errors = (f"{user.get('code', '')} - {user.get('name', '')}", ended["errors"]) \

@@ -19,6 +19,7 @@ ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
 
 # Kiểu lỗi (giá trị cố định của NGName)
 NG_DOOR_NOT_CLOSED = "Door not closed"
+NG_TAKEN_WITHOUT_SCAN = "Taken without scan"
 
 _UNKNOWN = object()
 
@@ -286,6 +287,8 @@ class SessionLogic:
         Ô đỏ còn lại trở thành anomaly ngoài Phiên.
         """
         rows = self.rows
+        if self.in_session and reason != "door_not_opened":
+            rows += self._taken_without_scan()
         if self.in_session and not rows and reason != "door_not_opened":
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
@@ -300,6 +303,24 @@ class SessionLogic:
         self._reset_phien(user=None)
         ended["new_anomalies"] = self._reconcile()
         return ended
+
+    def _taken_without_scan(self):
+        """
+        Ô của thiết bị sẵn sàng bị trống mà không được quẹt: một dòng Mượn đứng tên người của Phiên,
+        thiết bị chuyển sang đang mượn. Chỉ khi chạy có cảm biến (sensor_enforce).
+        """
+        if not self.sensor_enforce:
+            return []
+        rows = []
+        for sensor, action in list(self._pending.items()):
+            if action != BORROW:
+                continue
+            dev = self._by_sensor[sensor]
+            dev["status"] = "borrowed"
+            del self._pending[sensor]
+            rows.append({"kind": ROW_BORROW, "tag": dev["id"], "control_no": dev["name"], "user": dict(self._user),
+                         "time": self._wall_clock(), "ng_name": NG_TAKEN_WITHOUT_SCAN})
+        return rows
 
     def door_changed(self, is_open):
         """
