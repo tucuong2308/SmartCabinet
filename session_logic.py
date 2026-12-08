@@ -82,7 +82,7 @@ class SessionLogic:
         Phiên không mượn / trả gì -> một dòng "mở tủ".
       - sensor_enforce=False (demo) hoặc thiết bị không có Cảm biến ô: mượn/trả theo trạng thái DB.
       - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
-      - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên. Qua mốc mà cửa còn mở: Phiên bị NG
+      - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên (firmware cũ không báo cửa mở: từ lúc mở Phiên). Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
       - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (quẹt trước mốc thì Phiên cũ không bị lỗi cửa).
         Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
@@ -117,7 +117,8 @@ class SessionLogic:
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
         self._door_deadline = None
-        if user and door_opened:
+        if user and (door_opened or not self._fw_reports_door):
+            # Firmware cũ không báo cửa mở: tính mốc từ lúc mở Phiên; có tín hiệu cửa mở thì tính lại từ đó
             self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
         self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)

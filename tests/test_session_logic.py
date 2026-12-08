@@ -904,3 +904,44 @@ def test_return_by_another_person_survives_restart():
     restored = run_after_restart(logic.snapshot(), sensors=(("S1", 1), ("S2", 1)))   # TAG2 đã đặt lại vào Ô
 
     assert close(restored)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RBAP)]
+
+
+# ---------------------------------------------------------------- firmware cũ (không báo cửa mở)
+def test_old_firmware_counts_5_minutes_from_Phiên_open():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)                                          # không có tín hiệu cửa mở
+
+    assert wait(logic, clock, 299) == []
+    assert wait(logic, clock, 2) == ["door_alarm"]
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
+
+
+def test_old_firmware_closing_in_time_has_no_error():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)
+    wait(logic, clock, 200)
+
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_door_open_signal_restarts_the_5_minutes_from_the_door():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)
+    wait(logic, clock, 100)
+    logic.door_changed(True)                                    # firmware mới: mốc tính từ lúc cửa mở
+
+    assert wait(logic, clock, 299) == []
+    assert wait(logic, clock, 2) == ["door_alarm"]
+
+
+def test_old_firmware_restored_Phiên_gets_the_5_minutes_again():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)
+
+    restored = SessionLogic(sensor_enforce=True, clock=clock, wall_clock=FakeWallClock())
+    assert restored.restore(json.loads(json.dumps(logic.snapshot())))
+    assert wait(restored, clock, 301) == ["door_alarm"]
