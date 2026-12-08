@@ -43,8 +43,8 @@ def devices():
     ]
 
 
-def make(enforce=True, clock=None, wall=None, admin_cards=()):
-    logic = SessionLogic(sensor_enforce=enforce, clock=clock or FakeClock(), wall_clock=wall or FakeWallClock(),
+def make(clock=None, wall=None, admin_cards=()):
+    logic = SessionLogic(clock=clock or FakeClock(), wall_clock=wall or FakeWallClock(),
                          admin_cards=admin_cards)
     logic.set_devices(devices())
     logic.sensor_changed("S1", 1)   # thiết bị sẵn sàng đang nằm trong Ô
@@ -52,8 +52,8 @@ def make(enforce=True, clock=None, wall=None, admin_cards=()):
     return logic
 
 
-def opened(enforce=True, clock=None, user=USER_A, wall=None):
-    logic = make(enforce, clock, wall)
+def opened(clock=None, user=USER_A, wall=None):
+    logic = make(clock, wall)
     logic.open(user)
     logic.door_changed(True)
     return logic
@@ -134,22 +134,18 @@ def test_borrow_and_return_in_one_Phiên_are_separate_rows_in_scan_order():
     assert [(r["kind"], r["tag"]) for r in close(logic)["rows"]] == [("return", "TAG2"), ("borrow", "TAG1")]
 
 
-@pytest.mark.parametrize("tag, action", [("TAG1", BORROW), ("TAG2", RETURN)])
-def test_demo_mode_decides_by_db_status_without_touching_Ô(tag, action):
-    decision = opened(enforce=False).device_scanned(tag)
+def test_device_without_Cảm_biến_ô_is_rejected():
+    logic = opened()
+    decision = logic.device_scanned("TAG3")
 
-    assert decision.accepted and decision.action == action
-
-
-def test_device_without_sensor_decides_by_db_status():
-    decision = opened(enforce=True).device_scanned("TAG3")
-
-    assert decision.accepted and decision.action == BORROW
+    assert not decision.accepted and decision.reason == "no_sensor"
+    assert close(logic)["rows"] == [row("open")]
 
 
 def test_repeat_read_is_ignored_then_scan_returns_it():
     clock = FakeClock()
-    logic = opened(enforce=False, clock=clock)
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
 
     clock.advance(4)
@@ -162,7 +158,8 @@ def test_repeat_read_is_ignored_then_scan_returns_it():
 
 def test_device_held_at_the_reader_keeps_being_ignored():
     clock = FakeClock()
-    logic = opened(enforce=False, clock=clock)
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
 
     for _ in range(5):                       # đầu đọc đọc liên tục suốt 20 giây
@@ -402,16 +399,6 @@ def test_PIC_release_does_not_charge_Taken_without_scan():
     assert logic.end("admin_force")["rows"] == [row("open")]
 
 
-def test_without_sensor_enforce_empty_Ô_stays_anomaly():
-    logic = opened(enforce=False)
-    logic.sensor_changed("S1", 0)
-
-    ended = close(logic)
-
-    assert ended["rows"] == [row("open")]
-    assert ended["new_anomalies"] == {"S1"}
-
-
 def test_borrowed_device_with_empty_Ô_is_no_anomaly_after_Phiên():
     logic = opened()
     logic.sensor_changed("S1", 0)
@@ -435,7 +422,7 @@ def test_reloaded_db_data_keeps_scans_of_the_open_Phiên():
 
 # ---------------------------------------------------------------- lưu / khôi phục Phiên
 def run_after_restart(saved, scans_after=(), sensors=(("S1", 0), ("S2", 1))):
-    restored = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    restored = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     assert restored.restore(json.loads(json.dumps(saved)))
     restored.set_devices(devices())          # dữ liệu DB tải sau khi khởi động
     for sensor, value in sensors:
@@ -494,7 +481,7 @@ def test_nothing_to_save_without_Phiên():
 
 @pytest.mark.parametrize("bad", [None, {}, {"user": "x", "rows": []}, {"user": USER_A, "rows": [{"kind": "eat"}]}])
 def test_invalid_saved_state_is_not_restored(bad):
-    logic = SessionLogic(sensor_enforce=True, clock=FakeClock())
+    logic = SessionLogic(clock=FakeClock())
     assert not logic.restore(bad)
     assert not logic.in_session
 
@@ -513,7 +500,7 @@ def test_losing_arduino_forgets_readings_and_anomalies_but_keeps_red_Ô():
     assert logic.pending == {"S1": BORROW}
 
 
-def test_borrow_rejected_while_Ô_reading_unknown_in_enforce_mode():
+def test_borrow_rejected_while_Ô_reading_unknown():
     logic = opened()
     logic.forget_sensor_readings()
 
@@ -787,7 +774,7 @@ def test_door_error_survives_restart():
     logic = opened(clock=clock)
     wait(logic, clock, 301)
 
-    restored = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    restored = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     assert restored.restore(json.loads(json.dumps(logic.snapshot())))
 
     assert restored.door_not_closed
@@ -797,7 +784,7 @@ def test_door_error_survives_restart():
 def test_restored_open_door_gets_a_fresh_5_minutes():
     logic = opened()
     clock = FakeClock()
-    restored = SessionLogic(sensor_enforce=True, clock=clock, wall_clock=FakeWallClock())
+    restored = SessionLogic(clock=clock, wall_clock=FakeWallClock())
     restored.restore(json.loads(json.dumps(logic.snapshot())))
 
     assert wait(restored, clock, 299) == []
@@ -849,7 +836,7 @@ def test_return_by_the_borrower_has_no_error():
 
 
 def test_return_with_unknown_borrower_has_no_error():
-    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     logic.set_devices([dict(d, borrower=None) for d in devices()])
     logic.open(USER_B)
     logic.door_changed(True)
@@ -859,7 +846,7 @@ def test_return_with_unknown_borrower_has_no_error():
 
 
 def test_borrower_comparison_ignores_case_and_spaces():
-    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     logic.set_devices([dict(d, borrower=" 136392 ") for d in devices()])
     logic.open(USER_A)
     logic.door_changed(True)
@@ -952,7 +939,7 @@ def test_old_firmware_restored_Phiên_gets_the_5_minutes_again():
     logic = make(clock=clock)
     logic.open(USER_A)
 
-    restored = SessionLogic(sensor_enforce=True, clock=clock, wall_clock=FakeWallClock())
+    restored = SessionLogic(clock=clock, wall_clock=FakeWallClock())
     assert restored.restore(json.loads(json.dumps(logic.snapshot())))
     assert wait(restored, clock, 301) == ["door_alarm"]
 
@@ -1015,11 +1002,7 @@ def test_Ô_full_before_Phiên_taken_then_put_back_is_charged():
     assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RWS)]
 
 
-def test_no_Returned_without_scan_without_sensor_enforce_or_when_door_never_opened():
-    logic = opened(enforce=False)
-    logic.sensor_changed("S2", 1)
-    assert close(logic)["rows"] == [row("open")]
-
+def test_no_Returned_without_scan_when_door_never_opened():
     logic = make()
     logic.door_changed(False)
     logic.open(USER_A)
@@ -1029,7 +1012,7 @@ def test_no_Returned_without_scan_without_sensor_enforce_or_when_door_never_open
 
 
 def test_Ô_without_reading_at_Phiên_open_is_judged_by_its_first_reading():
-    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     logic.set_devices(devices())                                # Mega chưa gửi gì
     logic.open(USER_B)
     logic.door_changed(True)
@@ -1040,7 +1023,7 @@ def test_Ô_without_reading_at_Phiên_open_is_judged_by_its_first_reading():
 
 
 def test_Ô_without_reading_at_open_then_changed_in_Phiên_is_charged():
-    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic = SessionLogic(clock=FakeClock(), wall_clock=FakeWallClock())
     logic.set_devices(devices())
     logic.open(USER_B)
     logic.door_changed(True)
@@ -1132,7 +1115,7 @@ def test_return_put_in_its_own_Ô_has_no_error():
 
 def many_borrowed(clock=None):
     """TAG2, TAG4, TAG5, TAG6 đều do USER_A mượn, Ô S2, S4, S5, S6 trống."""
-    logic = SessionLogic(sensor_enforce=True, clock=clock or FakeClock(), wall_clock=FakeWallClock())
+    logic = SessionLogic(clock=clock or FakeClock(), wall_clock=FakeWallClock())
     extra = [{"id": f"TAG{n}", "sensor": f"S{n}", "status": "borrowed", "name": f"HS-0{n}", "borrower": "136392"}
              for n in (4, 5, 6)]
     logic.set_devices(devices() + extra)
@@ -1190,11 +1173,7 @@ def test_returned_then_borrowed_again_is_not_wrong_return_position():
     assert [r["ng_name"] for r in close(logic)["rows"]] == ["", ""]
 
 
-def test_no_wrong_return_position_without_reading_or_sensor_enforce():
-    logic = opened(enforce=False)
-    logic.device_scanned("TAG2")
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
-
+def test_no_wrong_return_position_when_Ô_reading_is_lost():
     logic = opened()
     logic.device_scanned("TAG2")
     logic.forget_sensor_readings()                              # mất kết nối Mega

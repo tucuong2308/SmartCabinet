@@ -1,0 +1,122 @@
+"""
+Bảng trường hợp của sheet `cases` (Mượn 0–6, Trả 0–8) và sheet `flow` (trả không quẹt), chạy qua module logic Phiên.
+Kết quả mong đợi: docs/grilling/2026-12-case-logic.md (bảng ở Q27).
+Mượn 5 / Mượn 6: người khác Quẹt thẻ trước / sau mốc 5 phút (suy từ kết quả OK / Door not closed của sheet).
+"""
+import pytest
+
+from session_logic import SessionLogic
+
+A = {"code": "136392", "name": "Trần Văn Bình", "dept": "PE1", "card_code": "11111"}
+B = {"code": "100001", "name": "Lê Thị Cúc", "dept": "PE2", "card_code": "22222"}
+
+DNC = "Door not closed"
+TWS = "Taken without scan"
+WRP = "Wrong return position"
+RBAP = "Returned by another person"
+RWS = "Returned without scan"
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def cabinet(clock):
+    """Tủ: TAG1 sẵn sàng trong Ô S1; TAG2 do A mượn, Ô S2 trống."""
+    logic = SessionLogic(clock=clock, wall_clock=lambda: "2026-12-08 08:00:00")
+    logic.set_devices([
+        {"id": "TAG1", "sensor": "S1", "status": "available", "name": "HS-01"},
+        {"id": "TAG2", "sensor": "S2", "status": "borrowed", "name": "HS-02", "borrower": A["code"]},
+    ])
+    logic.sensor_changed("S1", 1)
+    logic.sensor_changed("S2", 0)
+    logic.door_changed(False)        # firmware báo trạng thái cửa
+    return logic
+
+
+def run(steps):
+    """Chạy các bước; trả về các dòng lịch sử (kind, tag, người, NGName) của mọi Phiên đã kết thúc."""
+    clock = Clock()
+    logic = cabinet(clock)
+    rows = []
+
+    def ended(result):
+        rows.extend((r["kind"], r["tag"], r["user"]["code"], r["ng_name"]) for r in result["rows"])
+
+    for step, *args in steps:
+        if step == "open":                       # Quẹt thẻ hợp lệ, khóa mở
+            logic.open(args[0])
+            logic.relay_changed(True)
+        elif step == "door_open":
+            logic.door_changed(True)
+        elif step == "take":                     # lấy thiết bị ra khỏi Ô
+            logic.sensor_changed(args[0], 0)
+        elif step == "put":                      # đặt thiết bị vào Ô
+            logic.sensor_changed(args[0], 1)
+        elif step == "scan":                     # Quẹt thiết bị
+            assert logic.device_scanned(args[0]).accepted
+            clock.t += 6                         # qua cửa sổ đọc lặp
+        elif step == "wait":
+            for _ in range(int(args[0])):
+                clock.t += 1
+                logic.tick()
+        elif step == "lock_released":            # khóa tự nhả, cửa chưa từng mở
+            assert logic.relay_changed(False) == "end"
+            ended(logic.end("door_not_opened"))
+        elif step == "other_card":               # người khác Quẹt thẻ, xác thực xong
+            assert logic.card_swiped(args[0]["card_code"]) == "verify"
+            ended(logic.end("other_card"))
+            logic.open(args[0])
+        elif step == "close":
+            assert logic.door_changed(False) == "end"
+            ended(logic.end("door_closed"))
+    return rows
+
+
+def borrow(user=A, ng=""):
+    return ("borrow", "TAG1", user["code"], ng)
+
+
+def ret(user=A, ng=""):
+    return ("return", "TAG2", user["code"], ng)
+
+
+def opened_row(user, ng=""):
+    return ("open", None, user["code"], ng)
+
+
+LATE = ("wait", 301)
+
+CASES = {
+    "Mượn 0": ([("open", A), ("lock_released",)], []),
+    "Mượn 1": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("close",)], [borrow()]),
+    "Mượn 2": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), LATE, ("close",)],
+               [borrow(ng=DNC)]),
+    "Mượn 3": ([("open", A), ("door_open",), ("take", "S1"), ("close",)], [borrow(ng=TWS)]),
+    "Mượn 4": ([("open", A), ("door_open",), ("take", "S1"), LATE, ("close",)], [borrow(ng=f"{TWS}, {DNC}")]),
+    "Mượn 5": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("wait", 200), ("other_card", B),
+                ("close",)], [borrow(), opened_row(B)]),
+    "Mượn 6": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), LATE, ("other_card", B),
+                ("close",)], [borrow(ng=DNC), opened_row(B)]),
+    "Trả 0": ([("open", A), ("lock_released",)], []),
+    "Trả 1": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), ("close",)], [ret()]),
+    "Trả 2": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), LATE, ("close",)], [ret(ng=DNC)]),
+    "Trả 3": ([("open", A), ("door_open",), ("scan", "TAG2"), ("close",)], [ret(ng=WRP)]),
+    "Trả 4": ([("open", A), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [ret(ng=f"{WRP}, {DNC}")]),
+    "Trả 5": ([("open", B), ("door_open",), ("scan", "TAG2"), ("put", "S2"), ("close",)], [ret(B, RBAP)]),
+    "Trả 6": ([("open", B), ("door_open",), ("scan", "TAG2"), ("put", "S2"), LATE, ("close",)],
+              [ret(B, f"{RBAP}, {DNC}")]),
+    "Trả 7": ([("open", B), ("door_open",), ("scan", "TAG2"), ("close",)], [ret(B, f"{RBAP}, {WRP}")]),
+    "Trả 8": ([("open", B), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [ret(B, f"{RBAP}, {WRP}, {DNC}")]),
+    "flow – trả không quẹt": ([("open", A), ("door_open",), ("put", "S2"), ("close",)], [ret(ng=RWS)]),
+}
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_sheet_case(name):
+    steps, expected = CASES[name]
+    assert run(steps) == expected

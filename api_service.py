@@ -5,40 +5,23 @@ Quy ước Using_Status trên server:
     'Lending'            = đang có người mượn
     'In Use' / 'Returned' / khác = đang ở trong tủ, sẵn sàng cho mượn
 
-Kết quả giao dịch mượn/trả: (TX_OK | TX_PARTIAL | TX_FAIL, message)
-    TX_OK      : thành công đầy đủ
-    TX_PARTIAL : thiết bị đã đổi trạng thái nhưng lịch sử ghi thiếu -> đã ghi audit log
-    TX_FAIL    : thất bại, trạng thái thiết bị chưa đổi
-
-Tương thích server:
-    - Server mới: POST /apiPost/borrowEquipment, PUT /apiPut/updateStatusReturned (1 transaction mỗi thao tác)
-    - Server cũ : chưa có borrowEquipment -> tự dùng 2 bước updateEquipment_Lending_Status + insertLendingHistory
+Dòng lịch sử của Phiên (docs/api-contract.md): send_history_row -> POST /apiPost/borrowEquipment,
+PUT /apiPut/updateStatusReturned, POST /apiPost/openCabinet. Server chưa có endpoint mới -> giữ trong outbox.
 """
 import time
-from datetime import datetime
 
 import requests
 
 from config import API_GET_URL, API_POST_URL, API_PUT_URL, DEFAULT_CABINET_ID, API_TIMEOUT
 import outbox
-import storage
-
-TX_OK = "ok"
-TX_PARTIAL = "partial"
-TX_FAIL = "fail"
 
 CONN_ERROR_MSG = "Không thể kết nối đến Máy chủ API!\nVui lòng kiểm tra mạng LAN."
-UNKNOWN_RESULT_MSG = "Mất kết nối giữa chừng, chưa rõ kết quả.\nBấm REFRESH để kiểm tra trước khi quét lại."
 
 
 # =================================================================== tiện ích
 def _s(value, default=""):
     """Chuyển về chuỗi đã strip, an toàn với None."""
     return default if value is None else str(value).strip()
-
-
-def _now_str():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _json(res):
@@ -202,94 +185,6 @@ def verify_employee(card_code):
         "card_code": _s(u.get("Code_Solenoid") or card_code),
     }
 
-
-# =================================================================== giao dịch
-def borrow_equipment(item_data, user_info, cabinet_id):
-    """MƯỢN thiết bị. Ưu tiên endpoint transaction; server cũ -> tự chuyển sang 2 bước."""
-    control_no = (item_data.get("raw_data") or {}).get("controlNo") or item_data.get("name", "N/A")
-    now_str = _now_str()
-    payload = {
-        "RFID_codes": item_data.get("id", ""),
-        "Code": user_info.get("code"),
-        "Borrow_Name": user_info.get("name"),
-        "Code_Solenoid": user_info.get("card_code"),
-        "Dept": user_info.get("dept"),
-        "Location": cabinet_id,
-        "time": now_str,
-    }
-
-    res, _ = _call("POST", f"{API_POST_URL}/borrowEquipment", payload=payload)
-    if res is None:
-        storage.audit("BORROW_UNKNOWN_RESULT", payload=payload)
-        return TX_FAIL, UNKNOWN_RESULT_MSG
-    if res.status_code == 200:
-        return TX_OK, f"Mượn thành công: {control_no}"
-    if not _route_missing(res):
-        return TX_FAIL, f"Không mượn được {control_no}:\n{_error_text(res)}"
-
-    print("[API] Server chưa có /borrowEquipment -> dùng cách cũ 2 bước")
-    return _borrow_legacy(item_data, user_info, cabinet_id, control_no, now_str)
-
-
-def _borrow_legacy(item_data, user_info, cabinet_id, control_no, now_str):
-    """Server cũ: 1) PUT đổi trạng thái  2) POST ghi lịch sử (không nguyên tử)."""
-    raw = item_data.get("raw_data") or {}
-
-    res, _ = _call("PUT", f"{API_PUT_URL}/updateEquipment_Lending_Status", retries=1, payload={
-        "RFID_codes": item_data.get("id", ""),
-        "Code": user_info.get("code"),
-        "Dept": user_info.get("dept"),
-        "time": now_str,
-    })
-    if res is None:
-        return TX_FAIL, CONN_ERROR_MSG
-    if res.status_code != 200:
-        return TX_FAIL, f"Không mượn được {control_no}:\n{_error_text(res)}"
-
-    history = {
-        "controlNo": control_no,
-        "Category": raw.get("Category") or raw.get("Category1", ""),
-        "equipmentName": raw.get("NameOf_Equipment") or raw.get("equipmentName") or control_no,
-        "borrower": user_info.get("code"),
-        "Borrow_Name": user_info.get("name"),
-        "Code_Solenoid": user_info.get("card_code"),
-        "borrowDate": now_str,
-        "Dept": user_info.get("dept"),
-        "Location": cabinet_id,
-    }
-    res, err = _call("POST", f"{API_POST_URL}/insertLendingHistory", payload=history)
-    if res is None or res.status_code != 200:
-        storage.audit("BORROW_HISTORY_MISSING", payload=history,
-                      error=err if res is None else _error_text(res))
-        return TX_PARTIAL, f"Đã mượn {control_no} nhưng CHƯA ghi được lịch sử.\nĐã lưu log, vui lòng báo admin."
-    return TX_OK, f"Mượn thành công: {control_no}"
-
-
-def return_equipment(item_data, user_info):
-    """TRẢ thiết bị: PUT /apiPut/updateStatusReturned (đổi trạng thái + đóng lịch sử)."""
-    control_no = (item_data.get("raw_data") or {}).get("controlNo") or item_data.get("name", "N/A")
-    payload = {
-        "RFID_codes": item_data.get("id", ""),
-        "Code": user_info.get("code"),
-        "Code_Solenoid": user_info.get("card_code"),
-        "Dept": user_info.get("dept"),
-        "controlNo": control_no,
-        "time": _now_str(),
-    }
-
-    # PUT trả thiết bị gửi lại an toàn: lần 2 server sẽ trả 409 "chưa được mượn" nếu lần 1 đã thành công
-    res, _ = _call("PUT", f"{API_PUT_URL}/updateStatusReturned", payload=payload, retries=1)
-    if res is None:
-        storage.audit("RETURN_UNKNOWN_RESULT", payload=payload)
-        return TX_FAIL, UNKNOWN_RESULT_MSG
-    if res.status_code != 200:
-        return TX_FAIL, f"Không trả được {control_no}:\n{_error_text(res)}"
-
-    body = _json(res)
-    if isinstance(body, dict) and body.get("historyClosed") == 0:   # chỉ server mới có trường này
-        storage.audit("RETURN_HISTORY_NOT_FOUND", payload=payload)
-        return TX_PARTIAL, f"Đã trả {control_no} nhưng không tìm thấy lịch sử mượn.\nĐã lưu log."
-    return TX_OK, f"Trả thành công: {control_no}"
 
 # =================================================================== dòng lịch sử của Phiên (hợp đồng API mới)
 def send_history_row(row, return_verifier):

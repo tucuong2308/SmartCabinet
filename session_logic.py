@@ -77,12 +77,12 @@ def borrower_after(rows, tag, borrower):
 class SessionLogic:
     """
     Trạng thái và quy tắc của Phiên:
-      - Quẹt thẻ khi chưa có Phiên -> xác thực -> open(). Trong Phiên, thẻ khác bị chặn.
+      - Quẹt thẻ khi chưa có Phiên -> xác thực -> open().
       - Mượn: lấy thiết bị ra rồi Quẹt thiết bị. Ô vẫn có vật -> từ chối ("hãy lấy ra trước"), không ghi gì.
         Trả: Quẹt thiết bị đang mượn -> chấp nhận ngay, rồi đặt vào Ô.
       - Lượt quẹt được chấp nhận ngay, nhưng dòng lịch sử chỉ được trả ra một lần khi Phiên kết thúc (end()).
         Phiên không mượn / trả gì -> một dòng "mở tủ".
-      - sensor_enforce=False (demo) hoặc thiết bị không có Cảm biến ô: mượn/trả theo trạng thái DB.
+      - Thiết bị không có Cảm biến ô nằm ngoài phạm vi: lượt quẹt bị từ chối ("no_sensor").
       - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
       - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên (firmware cũ không báo cửa mở: từ lúc mở Phiên). Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
@@ -93,9 +93,8 @@ class SessionLogic:
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
-    def __init__(self, sensor_enforce, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5,
+    def __init__(self, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5,
                  admin_cards=(), door_limit_s=300):
-        self.sensor_enforce = sensor_enforce
         self.repeat_ignore_s = repeat_ignore_s
         self.door_limit_s = door_limit_s
         self._clock = clock            # giây, đơn điệu: chống đọc lặp, mốc 5 phút
@@ -345,8 +344,6 @@ class SessionLogic:
         Thiết bị đã quẹt trả (dòng cuối của nó trong Phiên là Trả) mà Ô của nó trống lúc Phiên kết thúc:
         gắn Wrong return position lên dòng đó (sửa `rows` tại chỗ). Trả về các dòng đã gắn.
         """
-        if not self.sensor_enforce:
-            return []
         last_row_by_tag = {r["tag"]: r for r in rows if r.get("tag")}
         marked = [r for tag, r in last_row_by_tag.items() if r["kind"] == ROW_RETURN and self._Ô_empty(tag)]
         for r in marked:
@@ -380,8 +377,6 @@ class SessionLogic:
           - Ô của thiết bị đang mượn có vật   -> dòng Trả + Returned without scan, thiết bị về sẵn sàng.
         Chỉ Ô _charges_unscanned; bỏ qua các Ô trong `skip` (đã quy cho đặt nhầm).
         """
-        if not self.sensor_enforce:
-            return []
         rows = []
         for sensor, action in list(self._pending.items()):
             if sensor in skip or not self._charges_unscanned(sensor):
@@ -460,7 +455,7 @@ class SessionLogic:
         """
         if not self.in_session:
             return "no_session"
-        if self._pending and self.sensor_enforce:
+        if self._pending:
             first = not self._pending_reminded
             self._pending_reminded = True
             return "remind_pending_first" if first else "remind_pending"
@@ -499,13 +494,15 @@ class SessionLogic:
     def device_scanned(self, tag):
         """
         Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc).
-        Lý do từ chối: no_session, unknown_tag, repeat_read, sensor_unknown, take_out_first.
+        Lý do từ chối: no_session, unknown_tag, no_sensor, repeat_read, sensor_unknown, take_out_first.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
         dev = self._by_tag.get(tag)
         if dev is None:
             return ScanDecision(False, "unknown_tag")
+        if not dev["sensor"]:
+            return ScanDecision(False, "no_sensor", device=dict(dev))   # ngoài phạm vi: mọi thiết bị thật có cảm biến
         # Đầu đọc UHF bắn lại cùng Tem vài lần/giây: không để lần đọc sau TRẢ ngay thiết bị vừa MƯỢN.
         # Mỗi lần đọc lặp gia hạn cửa sổ: thiết bị còn nằm trước đầu đọc thì vẫn bị bỏ qua.
         last = self._recent_tx.get(tag)
@@ -514,7 +511,7 @@ class SessionLogic:
             return ScanDecision(False, "repeat_read", device=dict(dev))
 
         action = BORROW if dev["status"] == "available" else RETURN
-        if action == BORROW and dev["sensor"] and self.sensor_enforce:
+        if action == BORROW:
             value = self._sensors.get(dev["sensor"])
             if value is None:
                 return ScanDecision(False, "sensor_unknown", device=dict(dev))   # chưa có tín hiệu Cảm biến ô

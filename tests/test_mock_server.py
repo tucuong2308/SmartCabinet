@@ -115,7 +115,7 @@ def test_rejects_invalid_transitions(api):
 
 
 def test_app_api_service_talks_to_mock(api, monkeypatch):
-    """api_service của app (luồng hiện tại) chạy được với server giả lập."""
+    """api_service của app (đọc dữ liệu, xác thực thẻ) chạy được với server giả lập; gửi dòng lịch sử: test_api_history_rows."""
     import api_service
     monkeypatch.setattr(api_service, "API_GET_URL", f"{api}/apiGet")
     monkeypatch.setattr(api_service, "API_POST_URL", f"{api}/apiPost")
@@ -125,6 +125,4 @@ def test_app_api_service_talks_to_mock(api, monkeypatch):
     assert ok and user["code"] == "136392"
     items, lending, err, _ = api_service.fetch_cabinet_data(CAB)
     assert not err and len(items) == 33 and lending == []
-    item = next(i for i in items if i["id"] == "RFID0005")
-    assert api_service.borrow_equipment(item, user, CAB)[0] == api_service.TX_OK
-    assert api_service.return_equipment(item, user)[0] == api_service.TX_OK
+    assert any(i["id"] == "RFID0005" for i in items)

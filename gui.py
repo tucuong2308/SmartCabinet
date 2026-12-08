@@ -190,7 +190,7 @@ class SmartCabinetApp:
         self.summary_vars = {}
 
         # --- Phiên ---
-        self.session = SessionLogic(SENSOR_ENFORCE, clock=time.monotonic, repeat_ignore_s=UHF_REPEAT_IGNORE_S,
+        self.session = SessionLogic(clock=time.monotonic, repeat_ignore_s=UHF_REPEAT_IGNORE_S,
                                     admin_cards=ADMIN_CARD_CODES, door_limit_s=DOOR_NG_LIMIT_S)
         self._last_phien_errors = None   # (người, [Kiểu lỗi]) của Phiên vừa kết thúc -> NOTICE tới Phiên sau
         self.workflow_state = self.STATE_SCAN_CARD   # màn chờ khi KHÔNG có Phiên
@@ -833,8 +833,6 @@ class SmartCabinetApp:
         storage.audit("SENSOR_ANOMALY", sensors=sorted(new_anomalies), door_open=self.door_open,
                       detail={s: {"value": self.session.sensor_value(s),
                                   "db_status": self.sensor_cards[s]["data"].get("status")} for s in new_anomalies})
-        if not SENSOR_ENFORCE:
-            return
         self._show_banner(f"🚨 Ô [{names}] lệch với dữ liệu khi chưa mở phiên!\n"
                           f"Quét thẻ nhân viên rồi quét tem thiết bị để xác nhận.", PENDING_BG, 4000)
 
@@ -948,6 +946,9 @@ class SmartCabinetApp:
         device = decision.device or {}
         if decision.reason == "unknown_tag":
             self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
+        elif decision.reason == "no_sensor":
+            self._show_banner(f"⚠️ [{device.get('name', 'N/A')}] chưa được gán Ô có cảm biến.\n"
+                              f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
         elif decision.reason == "sensor_unknown":
@@ -1119,7 +1120,7 @@ class SmartCabinetApp:
         if self._last_phien_errors:
             who, errors = self._last_phien_errors
             self._bullet(body, f"Phiên trước ({who}): {', '.join(errors)}", bg, OVERDUE_ROW_FG, STATUS_BAD)
-        if self.anomalies and SENSOR_ENFORCE:
+        if self.anomalies:
             bad = ", ".join(sorted(self.anomalies, key=_sensor_sort_key))
             self._bullet(body, f"Ô [{bad}] chưa xác thực — quét thẻ NV rồi quét tem thiết bị.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
@@ -1132,7 +1133,7 @@ class SmartCabinetApp:
         if self.session.door_not_closed:
             self._render_door_not_closed()
             return
-        alert = bool(self.pending and SENSOR_ENFORCE)
+        alert = bool(self.pending)
         bg = OVERDUE_ROW_BG if alert else NOTICE_BG
         border = ALERT_BORDER if alert else NOTICE_BORDER
         text_fg = OVERDUE_ROW_FG if alert else NOTICE_TEXT_FG
