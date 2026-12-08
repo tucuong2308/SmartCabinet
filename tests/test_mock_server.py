@@ -71,6 +71,8 @@ def test_borrow_then_return_writes_two_history_rows(api):
     assert return_(api, "RFID0001", A).status_code == 200
     eq = equipment(api, "RFID0001")
     assert eq["Using_Status"] == "In Use" and eq["RETURN_Requester"] == "136392"
+    assert (eq["LENDING_Requester"], eq["LENDING_requestDept"], eq["LENDING_requestDate"],
+            eq["LENDING_verifyDate"]) == (None, None, None, None)
 
     rows = history(api)
     assert len(rows) == 2

@@ -60,7 +60,7 @@ Server làm:
 - `409` nếu thiết bị không ở trạng thái `Lending`; `404` nếu không có RFID.
 - **Thêm** một dòng LendingHistory: `controlNo`, `Category`, `equipmentName`, `borrower` = `Code`, `Borrow_Name`, `Code_Solenoid`, `Dept`, `Location`, `returnStatus='Returned'`, `returnDate` và `verifyReturnDate` = `time`, `returnVerifier`, `NGName`. `borrowDate` để NULL.
 - **Không** sửa dòng mượn trước đó.
-- Cập nhật Equipment: `Using_Status='In Use'`, `RETURN_Requester` = `Code`, `RETURN_requestDept` = `Dept`, `RETURN_requestDate` và `RETURN_verifyDate` = `time`.
+- Cập nhật Equipment: `Using_Status='In Use'`, `RETURN_Requester` = `Code`, `RETURN_requestDept` = `Dept`, `RETURN_requestDate` và `RETURN_verifyDate` = `time`; **xóa** `LENDING_Requester`, `LENDING_requestDept`, `LENDING_requestDate`, `LENDING_verifyDate` (đặt NULL). Có chương trình khác đọc `LENDING_Requester` có giá trị là thiết bị đang được mượn. Ai mượn lần cuối vẫn xem được ở dòng mượn trong LendingHistory.
 
 Phản hồi: `{"result":"OK","historyId":<ID dòng mới>}`.
 

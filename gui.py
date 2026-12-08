@@ -58,7 +58,7 @@ def _door_limit_minutes():
 def _requester(item):
     """
     Người mượn (LENDING_Requester) của thiết bị theo bảng current, đã áp các dòng chưa gửi.
-    Trả chỉ ghi RETURN_* nên LENDING_* cũ vẫn còn sau khi trả -> chỉ tính khi thiết bị đang mượn.
+    Chỉ tính khi thiết bị đang mượn (server cũ có thể vẫn để LENDING_* sau khi trả).
     """
     if item.get("status") != "borrowed":
         return None

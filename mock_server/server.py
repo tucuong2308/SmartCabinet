@@ -179,7 +179,10 @@ class Store:
         return {"result": "OK", "historyId": history_id}
 
     def return_(self, payload):
-        """Trả: thêm 1 dòng trả (KHÔNG điền vào dòng mượn cũ) + bảng current về In Use."""
+        """
+        Trả: thêm 1 dòng trả (KHÔNG điền vào dòng mượn cũ) + bảng current về In Use.
+        Xóa LENDING_* của bảng current: chương trình khác đọc LENDING_Requester có giá trị là "đang mượn".
+        """
         self._require(payload, "RFID_codes", "Code", "time")
         with self._lock, self.conn:
             eq = self._equipment_by_rfid(payload["RFID_codes"])
@@ -202,7 +205,8 @@ class Store:
             })
             self.conn.execute(
                 "UPDATE Equipment SET Using_Status = ?, RETURN_Requester = ?, RETURN_requestDept = ?, "
-                "RETURN_requestDate = ?, RETURN_verifyDate = ? WHERE ID = ?",
+                "RETURN_requestDate = ?, RETURN_verifyDate = ?, LENDING_Requester = NULL, "
+                "LENDING_requestDept = NULL, LENDING_requestDate = NULL, LENDING_verifyDate = NULL WHERE ID = ?",
                 (STATUS_IN_CABINET, payload["Code"], payload.get("Dept"), payload["time"], payload["time"], eq["ID"]))
         return {"result": "OK", "historyId": history_id}
 

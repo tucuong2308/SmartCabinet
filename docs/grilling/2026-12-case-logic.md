@@ -256,6 +256,7 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
 ### Q39 — Cập nhật bảng current
 - Đề xuất: mượn (kể cả Taken without scan) → `Using_Status='Lending'` + `LENDING_*` theo người của phiên; trả (kể cả Returned without scan / by another person) → `Using_Status='In Use'` + `RETURN_*` theo người thực sự trả.
 - Trả lời: đúng.
+- Bổ sung (2026-12-08): khi trả, server **xóa** `LENDING_*` (đặt NULL), vì có chương trình khác đọc `LENDING_Requester` có giá trị là thiết bị đang được mượn.
 - **Chốt:** như đề xuất.
 
 ### Q40 — Cột `Status_RFID`
