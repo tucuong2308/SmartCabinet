@@ -30,7 +30,7 @@ DOOR_UNLOCK_TIMEOUT_MS = 15000
 UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng phần cứng
 
 # --- LƯU TRẠNG THÁI & NHẬT KÝ ---
-PENDING_STATE_FILE = "pending_state.json"   # Lưu ô đỏ để không mất khi app khởi động lại
+PENDING_STATE_FILE = "pending_state.json"   # Lưu trạng thái Phiên (ô đỏ) để không mất khi app khởi động lại
 AUDIT_LOG_FILE = "audit_log.jsonl"          # Nhật ký sự kiện (mở phiên, bất thường, giao dịch lỗi...)
 
 # --- CẤU HÌNH PHẦN CỨNG (GPIO & SERIAL ARDUINO) ---

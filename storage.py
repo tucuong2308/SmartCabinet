@@ -1,6 +1,7 @@
 """
-Lưu trạng thái ô đỏ (pending) xuống đĩa và ghi nhật ký sự kiện (audit log).
-- Pending được lưu để khi app khởi động lại không mất dấu thiết bị đã lấy ra mà chưa quét.
+Lưu trạng thái Phiên xuống đĩa và ghi nhật ký sự kiện (audit log).
+- Trạng thái Phiên (SessionLogic.snapshot()) được lưu để khi app khởi động lại
+  không mất dấu thiết bị đã lấy ra mà chưa quét.
 - Audit log (JSON Lines) để admin tra cứu các sự kiện bất thường / giao dịch ghi thiếu.
 """
 import json
@@ -37,7 +38,7 @@ def save_pending_state(state):
                 json.dump(state, f, ensure_ascii=False, indent=2)
             os.replace(tmp, PENDING_STATE_FILE)  # ghi nguyên tử, không hỏng file khi mất điện giữa chừng
     except OSError as e:
-        print(f"[STORAGE] Không lưu được trạng thái pending: {e}")
+        print(f"[STORAGE] Không lưu được trạng thái Phiên: {e}")
 
 
 def load_pending_state():
@@ -47,9 +48,8 @@ def load_pending_state():
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
-        print(f"[STORAGE] File trạng thái pending bị lỗi, bỏ qua: {e}")
+        print(f"[STORAGE] File trạng thái Phiên bị lỗi, bỏ qua: {e}")
         return None
 
-    if not isinstance(state, dict) or not isinstance(state.get("pending"), dict) or not isinstance(state.get("user"), dict):
-        return None
-    return state
+    # Nội dung Phiên do SessionLogic.restore() kiểm tra
+    return state if isinstance(state, dict) else None
