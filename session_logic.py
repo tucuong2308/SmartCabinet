@@ -21,6 +21,7 @@ ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
 NG_DOOR_NOT_CLOSED = "Door not closed"
 NG_TAKEN_WITHOUT_SCAN = "Taken without scan"
 NG_RETURNED_BY_ANOTHER_PERSON = "Returned by another person"
+NG_RETURNED_WITHOUT_SCAN = "Returned without scan"
 
 _UNKNOWN = object()
 
@@ -112,7 +113,7 @@ class SessionLogic:
         self._reset_phien(user=None)
 
     def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
-                     empty_at_open=()):
+                     mismatch_at_open=()):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
@@ -126,8 +127,9 @@ class SessionLogic:
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
         self._pending = {}              # Ô -> BORROW/RETURN (ô đỏ)
-        # Ô của thiết bị sẵn sàng đã trống từ lúc mở Phiên: không quy Taken without scan cho người của Phiên
-        self._empty_at_open = set(empty_at_open)
+        # Ô đã lệch DB từ lúc mở Phiên (trống / có vật sẵn): không quy lỗi "without scan" cho người của Phiên,
+        # trừ khi Ô đổi trạng thái trong Phiên
+        self._mismatch_at_open = set(mismatch_at_open)
         self._pending_reminded = False
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
@@ -189,9 +191,10 @@ class SessionLogic:
     def sensor_changed(self, sensor, value):
         """Giá trị Cảm biến ô đã lọc nhiễu. Trả về tập Ô vừa thành anomaly (ngoài Phiên)."""
         before = set(self._anomalies)
+        old = self._sensors.get(sensor)
         self._sensors[sensor] = value
-        if value == 1:
-            self._empty_at_open.discard(sensor)   # thiết bị đã được đặt lại: lấy ra lần nữa thì tính
+        if old is not None and old != value:
+            self._mismatch_at_open.discard(sensor)   # Ô đổi trạng thái trong Phiên: có người thao tác
         self._apply_sensor(sensor)
         return self._anomalies - before
 
@@ -293,8 +296,9 @@ class SessionLogic:
         Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ.
         Nhận tủ khi cửa vẫn đang mở (người trước chưa đóng): mốc 5 phút tính từ lúc này.
         """
-        empty = {s for s, dev in self._by_sensor.items() if dev["status"] == "available" and self._sensors.get(s) == 0}
-        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open, empty_at_open=empty)
+        mismatch = {s for s, dev in self._by_sensor.items()
+                    if (dev["status"], self._sensors.get(s)) in (("available", 0), ("borrowed", 1))}
+        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open, mismatch_at_open=mismatch)
         self._recent_tx.clear()   # chống đọc lặp chỉ trong một Phiên: người sau quẹt ngay được
         self._reconcile()
 
@@ -309,7 +313,7 @@ class SessionLogic:
         rows = self.rows
         writes_rows = self.in_session and reason != "door_not_opened"   # tủ chưa từng mở: không ghi gì
         if writes_rows and reason != "admin_force":   # PIC giải phóng: ô đỏ để lại kiểm tra
-            rows += self._borrow_taken_without_scan()
+            rows += self._settle_unscanned_Ô()
         if writes_rows and not rows:
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
@@ -325,26 +329,35 @@ class SessionLogic:
         ended["new_anomalies"] = self._reconcile()
         return ended
 
-    def _borrow_taken_without_scan(self):
+    def _settle_unscanned_Ô(self):
         """
-        Ô của thiết bị sẵn sàng bị trống mà không được quẹt: chuyển thiết bị sang đang mượn và trả về các dòng
-        Mượn đứng tên người của Phiên kèm Taken without scan. Chỉ khi chạy có cảm biến (sensor_enforce),
-        Ô đang có tín hiệu, và Ô không trống sẵn từ lúc mở Phiên.
+        Ô đỏ chưa được quẹt lúc Phiên kết thúc, đứng tên người của Phiên:
+          - Ô của thiết bị sẵn sàng bị trống  -> dòng Mượn + Taken without scan, thiết bị sang đang mượn;
+          - Ô của thiết bị đang mượn có vật   -> dòng Trả + Returned without scan, thiết bị về sẵn sàng.
+        Chỉ khi chạy có cảm biến (sensor_enforce), Ô đang có tín hiệu, và Ô không lệch sẵn từ lúc mở Phiên.
         """
         if not self.sensor_enforce:
             return []
         rows = []
         for sensor, action in list(self._pending.items()):
-            if action != BORROW or sensor in self._empty_at_open or self._sensors.get(sensor) != 0:
+            if sensor in self._mismatch_at_open or self._sensors.get(sensor) is None:
                 continue
             dev = self._by_sensor[sensor]
-            self._mark_borrowed(dev)
             del self._pending[sensor]
-            rows.append(self._device_row(ROW_BORROW, dev, NG_TAKEN_WITHOUT_SCAN))
+            if action == BORROW:
+                rows.append(self._device_row(ROW_BORROW, dev, NG_TAKEN_WITHOUT_SCAN))
+                self._mark_borrowed(dev)
+            else:
+                rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_WITHOUT_SCAN))
+                self._mark_returned(dev)
         return rows
 
     def _mark_borrowed(self, dev):
         dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
+
+    @staticmethod
+    def _mark_returned(dev):
+        dev["status"], dev["borrower"] = "available", None   # Trả xong: không còn Người mượn
 
     def _device_row(self, kind, dev, ng_name=""):
         return {"kind": kind, "tag": dev["id"], "control_no": dev["name"], "user": dict(self._user),
@@ -414,7 +427,7 @@ class SessionLogic:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
                 "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None,
-                "empty_at_open": sorted(self._empty_at_open)}
+                "mismatch_at_open": sorted(self._mismatch_at_open)}
 
     def restore(self, state):
         """Khôi phục Phiên từ snapshot(). Trả về True nếu đã khôi phục."""
@@ -428,7 +441,7 @@ class SessionLogic:
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
                           door_opened=bool(state.get("door_opened")),
                           door_not_closed=bool(state.get("door_not_closed")),
-                          empty_at_open=[x for x in state.get("empty_at_open") or [] if isinstance(x, str)])
+                          mismatch_at_open=[x for x in state.get("mismatch_at_open") or [] if isinstance(x, str)])
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
             dev["borrower"] = borrower_after(self._rows, dev["id"], dev.get("borrower"))
@@ -470,7 +483,7 @@ class SessionLogic:
             borrower = _norm(dev.get("borrower"))
             other = bool(borrower) and borrower != _norm(self._user.get("code"))
             self._rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_BY_ANOTHER_PERSON if other else ""))
-            dev["status"], dev["borrower"] = "available", None   # Trả xong: không còn Người mượn
+            self._mark_returned(dev)
         if dev["sensor"]:
             self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))

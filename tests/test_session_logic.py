@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from session_logic import (BORROW, NG_DOOR_NOT_CLOSED, NG_RETURNED_BY_ANOTHER_PERSON, NG_TAKEN_WITHOUT_SCAN, RETURN,
+from session_logic import (BORROW, NG_DOOR_NOT_CLOSED, NG_RETURNED_BY_ANOTHER_PERSON, NG_RETURNED_WITHOUT_SCAN,
+                           NG_TAKEN_WITHOUT_SCAN, RETURN,
                            SessionLogic)
 
 USER_A = {"code": "136392", "name": "Trần Văn Bình", "dept": "PE1", "card_code": "11111"}
@@ -460,7 +461,8 @@ def test_saving_and_restoring_mid_Phiên_gives_the_same_rows():
 
     assert restored.user["code"] == USER_A["code"]
     assert restored.pending == {"S2": RETURN}
-    assert close(restored)["rows"] == expected
+    drop_time = lambda rows: [dict(r, time=None) if r["ng_name"] else r for r in rows]   # giờ chốt lỗi = giờ kết thúc
+    assert drop_time(close(restored)["rows"]) == drop_time(expected)
 
 
 def test_restored_Phiên_does_not_borrow_the_same_device_twice():
@@ -468,7 +470,7 @@ def test_restored_Phiên_does_not_borrow_the_same_device_twice():
     logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
 
-    restored = run_after_restart(logic.snapshot(), scans_after=["TAG1"])
+    restored = run_after_restart(logic.snapshot(), scans_after=["TAG1"], sensors=(("S1", 0), ("S2", 0)))
 
     assert [r["kind"] for r in close(restored)["rows"]] == ["borrow", "return"]
 
@@ -945,3 +947,74 @@ def test_old_firmware_restored_Phiên_gets_the_5_minutes_again():
     restored = SessionLogic(sensor_enforce=True, clock=clock, wall_clock=FakeWallClock())
     assert restored.restore(json.loads(json.dumps(logic.snapshot())))
     assert wait(restored, clock, 301) == ["door_alarm"]
+
+
+# ---------------------------------------------------------------- Returned without scan (trả không quẹt)
+RWS = NG_RETURNED_WITHOUT_SCAN
+
+
+def test_borrowed_device_put_back_without_scan_is_returned_by_the_Phiên_person():
+    logic = opened()
+    logic.sensor_changed("S2", 1)                               # TAG2 (đang mượn) đặt lại vào Ô, không quẹt
+
+    ended = close(logic)
+
+    assert ended["rows"] == [row("return", "TAG2", "HS-02", ng=RWS)]
+    assert ended["errors"] == [RWS]
+    assert ended["new_anomalies"] == set()                      # bảng current: về sẵn sàng
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.sensor_changed("S2", 0)
+    assert logic.device_scanned("TAG2").action == BORROW
+
+
+def test_returned_without_scan_with_door_not_closed():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S2", 1)
+    wait(logic, clock, 301)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=f"{RWS}, {DNC}")]
+
+
+def test_returned_without_scan_by_another_person_is_only_returned_without_scan():
+    logic = opened(user=USER_B)                                 # TAG2 do USER_A mượn
+    logic.sensor_changed("S2", 1)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RWS)]
+
+
+def test_Ô_already_full_before_Phiên_is_not_charged_to_its_person():
+    logic = make()
+    logic.sensor_changed("S2", 1)                               # Ô của TAG2 có vật từ trước (anomaly)
+    logic.open(USER_B)
+    logic.door_changed(True)
+
+    ended = close(logic)
+
+    assert ended["rows"] == [row("open", user=USER_B)]
+    assert ended["new_anomalies"] == {"S2"}
+
+
+def test_Ô_full_before_Phiên_taken_then_put_back_is_charged():
+    logic = make()
+    logic.sensor_changed("S2", 1)
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.sensor_changed("S2", 0)
+    logic.sensor_changed("S2", 1)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RWS)]
+
+
+def test_no_Returned_without_scan_without_sensor_enforce_or_when_door_never_opened():
+    logic = opened(enforce=False)
+    logic.sensor_changed("S2", 1)
+    assert close(logic)["rows"] == [row("open")]
+
+    logic = make()
+    logic.door_changed(False)
+    logic.open(USER_A)
+    logic.sensor_changed("S2", 1)
+    logic.relay_changed(False)
+    assert logic.end("door_not_opened")["rows"] == []

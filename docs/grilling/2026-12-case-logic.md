@@ -266,3 +266,8 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
 - Đề xuất: (a) người thực sự trả (người của phiên); người mượn gốc tra từ dòng mượn trước đó.
 - Trả lời: a.
 - **Chốt:** mọi dòng lịch sử ghi người **thực sự thao tác**. Với "Returned by another person", dòng trả đứng tên người trả; người mượn gốc xem ở dòng mượn trước đó của thiết bị.
+
+### Q42 — Không biết Người mượn (`LENDING_Requester` trống) khi trả (thêm khi làm #7, 2026-12-08)
+- Đề xuất: vẫn nhận trả, **không** gắn `Returned by another person` (không có gì để so; tránh ghi lỗi oan).
+- Trả lời: giữ như đề xuất.
+- **Chốt:** như đề xuất.
