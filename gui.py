@@ -1338,6 +1338,7 @@ class SmartCabinetApp:
             color = BORROW_FG if self.api_error_msg else NOTICE_TITLE_FG
             tk.Label(self.left_panel, text=f"⚠ {msg}", font=FONT_HEADER,
                      fg=color, bg=CARD_BG, wraplength=450).pack(expand=True)
+            self._sync_devices()   # lưới trống -> logic Phiên cũng không còn thiết bị nào
         else:
             sections = self._layout_sections(self.items_data)
             placed = [(slot, it) for sec in sections for slot, it in sec[3] if it is not None]

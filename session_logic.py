@@ -52,9 +52,12 @@ class SessionLogic:
         self._fw_reports_door = False   # firmware có báo trạng thái cửa / relay không
         self._recent_tx = {}        # Tem -> giờ (clock) giao dịch xong, để bỏ qua đọc lặp
 
-        # --- trạng thái Phiên ---
-        self._user = None
-        self._pending = {}          # Ô -> BORROW/RETURN (ô đỏ)
+        self._reset_phien(user=None)
+
+    def _reset_phien(self, user, pending=None):
+        """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
+        self._user = dict(user) if user else None
+        self._pending = dict(pending or {})   # Ô -> BORROW/RETURN (ô đỏ)
         self._door_opened = False   # cửa đã thực sự mở trong Phiên này chưa
         self._processing = None     # (Tem, action) của giao dịch đang gửi
         self._pending_reminded = False
@@ -92,7 +95,7 @@ class SessionLogic:
         self._by_sensor = {}
         for d in devices:
             dev = {"id": d.get("id"), "sensor": d.get("sensor") or "",
-                   "status": d.get("status") or "available", "name": d.get("name")}
+                   "status": d.get("status", "available"), "name": d.get("name")}
             if dev["id"]:
                 self._by_tag[dev["id"]] = dev
             if dev["sensor"]:
@@ -102,9 +105,6 @@ class SessionLogic:
         for sensor in [s for s in self._pending if s not in self._by_sensor]:
             del self._pending[sensor]
         return self._reconcile()
-
-    def has_sensor(self, sensor):
-        return sensor in self._by_sensor
 
     # ------------------------------------------------------------ Cảm biến ô
     def sensor_changed(self, sensor, value):
@@ -172,11 +172,7 @@ class SessionLogic:
 
     def open(self, user):
         """Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ."""
-        self._user = dict(user)
-        self._pending.clear()
-        self._door_opened = False
-        self._processing = None
-        self._pending_reminded = False
+        self._reset_phien(user)
         self._reconcile()
 
     def end(self, reason):
@@ -185,11 +181,7 @@ class SessionLogic:
         ô đỏ còn lại (VD admin giải phóng, chế độ demo) trở thành anomaly ngoài Phiên.
         """
         ended = {"reason": reason, "user": self.user, "pending": self.pending}
-        self._user = None
-        self._pending.clear()
-        self._door_opened = False
-        self._processing = None
-        self._pending_reminded = False
+        self._reset_phien(user=None)
         ended["new_anomalies"] = self._reconcile()
         return ended
 
@@ -274,11 +266,7 @@ class SessionLogic:
         pending = {str(k).upper(): v for k, v in pending.items() if v in (BORROW, RETURN)}
         if not pending:
             return False
-        self._user = dict(user)
-        self._pending = pending
-        self._door_opened = False
-        self._processing = None
-        self._pending_reminded = False
+        self._reset_phien(user, pending)
         return True
 
     # ------------------------------------------------------------ Quẹt thiết bị
@@ -322,8 +310,7 @@ class SessionLogic:
         Giao dịch `action` cho Tem `tag` đã có kết quả (có thể về sau khi Phiên đã kết thúc).
         ok=False: trạng thái thiết bị không đổi.
         """
-        if self._processing is not None and self._processing[0] == tag:
-            self._processing = None
+        self._processing = None
         if not ok:
             return
         self._recent_tx[tag] = self._clock()

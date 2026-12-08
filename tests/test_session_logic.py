@@ -53,7 +53,7 @@ def test_borrow_take_out_then_scan_is_accepted():
     assert decision.device["name"] == "HS-01"
 
 
-def test_borrow_scan_while_device_still_in_slot_is_rejected():
+def test_borrow_scan_while_device_still_in_Ô_is_rejected():
     logic = opened()
 
     decision = logic.device_scanned("TAG1")
@@ -92,7 +92,7 @@ def test_take_out_and_put_back_cancels_pending_borrow():
 
 
 @pytest.mark.parametrize("tag, action", [("TAG1", BORROW), ("TAG2", RETURN)])
-def test_demo_mode_decides_by_db_status_without_touching_slot(tag, action):
+def test_demo_mode_decides_by_db_status_without_touching_Ô(tag, action):
     logic = opened(enforce=False)
 
     decision = logic.device_scanned(tag)
@@ -123,7 +123,7 @@ def test_after_successful_borrow_repeat_read_is_ignored_then_scan_returns_it():
     assert decision.accepted and decision.action == RETURN
 
 
-def test_successful_borrow_clears_red_slot():
+def test_successful_borrow_clears_red_Ô():
     logic = opened()
     logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
@@ -133,7 +133,7 @@ def test_successful_borrow_clears_red_slot():
     assert logic.pending == {}
 
 
-def test_failed_transaction_keeps_red_slot_and_allows_retry():
+def test_failed_transaction_keeps_red_Ô_and_allows_retry():
     logic = opened()
     logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
@@ -157,17 +157,17 @@ def test_unknown_tag_is_rejected():
     assert logic.device_scanned("NOPE").reason == "unknown_tag"
 
 
-def test_scan_without_session_is_ignored():
+def test_scan_without_Phiên_is_ignored():
     logic = make()
     assert logic.device_scanned("TAG1").reason == "no_session"
 
 
 # ---------------------------------------------------------------- Quẹt thẻ
-def test_card_without_session_must_be_verified():
+def test_card_without_Phiên_must_be_verified():
     assert make().card_swiped("11111") == "verify"
 
 
-def test_other_card_during_session_is_blocked():
+def test_other_card_during_Phiên_is_blocked():
     logic = opened()
     assert logic.card_swiped(USER_B["card_code"]) == "busy"
 
@@ -180,7 +180,7 @@ def test_same_card_before_door_opens_resends_unlock():
     assert logic.card_swiped(USER_A["card_code"]) == "busy"
 
 
-def test_admin_card_releases_session_stuck_on_red_slot():
+def test_admin_card_releases_Phiên_stuck_on_red_Ô():
     logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), admin_cards=["999"])
     logic.set_devices(devices())
     logic.sensor_changed("S1", 1)
@@ -191,7 +191,7 @@ def test_admin_card_releases_session_stuck_on_red_slot():
 
 
 # ---------------------------------------------------------------- kết thúc Phiên
-def test_door_close_ends_session():
+def test_door_close_ends_Phiên():
     logic = opened()
     logic.sensor_changed("S1", 0)
     logic.device_scanned("TAG1")
@@ -205,7 +205,7 @@ def test_door_close_ends_session():
     assert logic.card_swiped(USER_B["card_code"]) == "verify"
 
 
-def test_door_close_with_red_slot_does_not_end_session_in_enforce_mode():
+def test_door_close_with_red_Ô_does_not_end_Phiên_in_enforce_mode():
     logic = opened()
     logic.sensor_changed("S1", 0)
 
@@ -213,7 +213,7 @@ def test_door_close_with_red_slot_does_not_end_session_in_enforce_mode():
     assert logic.in_session
 
 
-def test_door_close_with_red_slot_ends_session_in_demo_mode():
+def test_door_close_with_red_Ô_ends_Phiên_in_demo_mode():
     logic = opened(enforce=False)
     logic.sensor_changed("S1", 0)
 
@@ -229,7 +229,7 @@ def test_closed_signal_before_door_ever_opened_is_ignored():
     assert logic.in_session
 
 
-def test_lock_released_without_door_opening_ends_session():
+def test_lock_released_without_door_opening_ends_Phiên():
     logic = make()
     logic.door_changed(False)        # firmware có báo trạng thái cửa
     logic.open(USER_A)
@@ -237,14 +237,14 @@ def test_lock_released_without_door_opening_ends_session():
     assert logic.relay_changed(False) == "end"
 
 
-def test_unlock_timeout_with_old_firmware_keeps_session():
+def test_unlock_timeout_with_old_firmware_keeps_Phiên():
     logic = make()
     logic.open(USER_A)
 
     assert logic.unlock_timed_out() is None
 
 
-def test_unlock_timeout_after_door_opened_keeps_session():
+def test_unlock_timeout_after_door_opened_keeps_Phiên():
     logic = make()
     logic.relay_changed(True)
     logic.open(USER_A)
@@ -253,7 +253,7 @@ def test_unlock_timeout_after_door_opened_keeps_session():
     assert logic.unlock_timed_out() is None
 
 
-def test_finish_button_blocked_by_red_slot_then_allowed():
+def test_finish_button_blocked_by_red_Ô_then_allowed():
     logic = opened()
     logic.sensor_changed("S1", 0)
     assert logic.finish_requested() == "blocked_pending"
@@ -261,7 +261,7 @@ def test_finish_button_blocked_by_red_slot_then_allowed():
     assert logic.finish_requested() == "end"
 
 
-def test_session_timeout_never_ends_session_only_reminds():
+def test_Phiên_timeout_never_ends_Phiên_only_reminds():
     logic = opened()
     assert logic.session_timed_out() == "remind_close_door"
     logic.sensor_changed("S1", 0)
@@ -271,7 +271,7 @@ def test_session_timeout_never_ends_session_only_reminds():
 
 
 # ---------------------------------------------------------------- ngoài Phiên
-def test_slot_mismatch_outside_session_is_anomaly_then_red_slot_in_session():
+def test_Ô_mismatch_outside_Phiên_is_anomaly_then_red_Ô_in_Phiên():
     logic = make()
 
     assert logic.sensor_changed("S1", 0) == {"S1"}
@@ -282,7 +282,7 @@ def test_slot_mismatch_outside_session_is_anomaly_then_red_slot_in_session():
     assert logic.pending == {"S1": BORROW}
 
 
-def test_unresolved_red_slot_becomes_anomaly_after_session_ends():
+def test_unresolved_red_Ô_becomes_anomaly_after_Phiên_ends():
     logic = opened(enforce=False)
     logic.sensor_changed("S1", 0)
 
@@ -293,7 +293,7 @@ def test_unresolved_red_slot_becomes_anomaly_after_session_ends():
 
 
 # ---------------------------------------------------------------- lưu / khôi phục Phiên
-def test_session_with_red_slot_survives_restart():
+def test_Phiên_with_red_Ô_survives_restart():
     logic = opened()
     logic.sensor_changed("S1", 0)
     saved = logic.snapshot()
@@ -316,7 +316,7 @@ def test_snapshot_is_json_serializable():
     assert json.loads(json.dumps(logic.snapshot())) == logic.snapshot()
 
 
-def test_nothing_to_save_without_red_slot():
+def test_nothing_to_save_without_red_Ô():
     assert opened().snapshot() is None
     assert make().snapshot() is None
 
@@ -340,7 +340,7 @@ def test_invalid_saved_state_is_not_restored(bad):
 
 
 # ---------------------------------------------------------------- mất kết nối Arduino
-def test_losing_arduino_forgets_readings_and_anomalies_but_keeps_red_slots():
+def test_losing_arduino_forgets_readings_and_anomalies_but_keeps_red_Ô():
     logic = make()
     logic.sensor_changed("S1", 0)            # anomaly ngoài Phiên
     logic.forget_sensor_readings()
