@@ -183,22 +183,25 @@ def test_card_without_Phiên_must_be_verified():
     assert make().card_swiped("11111") == "verify"
 
 
-def test_other_card_during_Phiên_is_blocked():
-    assert opened().card_swiped(USER_B["card_code"]) == "busy"
+def test_other_card_during_Phiên_must_be_verified_to_take_over():
+    assert opened().card_swiped(USER_B["card_code"]) == "verify"
 
 
-def test_same_card_before_door_opens_resends_unlock():
+def test_same_card_resends_unlock_only_when_lock_released():
     logic = make()
     logic.open(USER_A)
-    assert logic.card_swiped(USER_A["card_code"]) == "resend_unlock"
+    assert logic.card_swiped(USER_A["card_code"]) == "extend_unlock"   # chưa biết trạng thái khóa
+    logic.relay_changed(True)
     logic.door_changed(True)
-    assert logic.card_swiped(USER_A["card_code"]) == "busy"
+    assert logic.card_swiped(USER_A["card_code"]) == "extend"
+    logic.relay_changed(False)                                         # firmware nhả khóa sau 2 phút
+    assert logic.card_swiped(USER_A["card_code"]) == "extend_unlock"
 
 
 def test_admin_card_releases_Phiên_with_red_Ô():
     logic = make(admin_cards=["999"])
     logic.open(USER_A)
-    assert logic.card_swiped("999") == "busy"   # không có ô đỏ -> như thẻ khác
+    assert logic.card_swiped("999") == "verify"   # không có ô đỏ -> như thẻ khác
     logic.sensor_changed("S1", 0)
     assert logic.card_swiped("999") == "admin_release"
 
@@ -423,3 +426,200 @@ def test_repeat_read_window_does_not_carry_into_the_next_Phiên():
     decision = logic.device_scanned("TAG1")
 
     assert decision.accepted and decision.action == RETURN
+
+
+
+# ---------------------------------------------------------------- mốc 5 phút: Door not closed
+DNC = "Door not closed"
+
+
+def wait(logic, clock, seconds):
+    """Thời gian trôi qua; GUI gọi tick() mỗi giây."""
+    alarms = []
+    for _ in range(int(seconds)):
+        clock.advance(1)
+        alarms += [a for a in [logic.tick()] if a]
+    return alarms
+
+
+def test_borrow_2_door_left_open_past_5_minutes_marks_the_borrow_row():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")
+
+    assert wait(logic, clock, 301) == ["door_alarm"]          # cảnh báo đỏ đúng một lần
+    assert logic.door_not_closed and logic.in_session         # Phiên vẫn tiếp tục
+
+    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=DNC)]
+
+
+def test_return_2_door_left_open_past_5_minutes_marks_the_return_row():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.device_scanned("TAG2")
+    logic.sensor_changed("S2", 1)
+    wait(logic, clock, 301)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=DNC)]
+
+
+def test_borrow_6_put_back_but_door_left_open_marks_the_open_row():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.sensor_changed("S1", 1)
+    wait(logic, clock, 301)
+
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
+
+
+def test_door_not_closed_goes_on_every_row_of_the_Phiên():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.device_scanned("TAG2")
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")
+    wait(logic, clock, 301)
+
+    assert [r["ng_name"] for r in close(logic)["rows"]] == [DNC, DNC]
+
+
+def test_closing_within_5_minutes_is_ok():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    assert wait(logic, clock, 299) == []
+
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_closing_right_at_the_deadline_without_a_tick_still_counts():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    clock.advance(300)                                         # chưa kịp tick
+
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
+
+
+def test_5_minutes_count_from_door_opening_not_from_card_swipe():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)
+    clock.advance(100)                                         # chưa mở cửa
+    logic.door_changed(True)
+
+    assert wait(logic, clock, 250) == []
+    assert close(logic)["rows"] == [row("open")]
+
+
+def other_card_takes_over(logic, user=USER_B):
+    assert logic.card_swiped(user["card_code"]) == "verify"
+    return lambda: (logic.end("other_card"), logic.open(user))[0]   # gọi khi xác thực xong
+
+
+def test_other_person_swiping_before_5_minutes_rescues_the_first_person():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 200)
+
+    ended = other_card_takes_over(logic)()
+
+    assert ended["rows"] == [row("open")]
+    assert logic.user["code"] == USER_B["code"]
+
+
+def test_other_person_swiping_after_5_minutes_leaves_the_door_error():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 301)
+
+    ended = other_card_takes_over(logic)()
+
+    assert ended["rows"] == [row("open", ng=DNC)]
+
+
+def test_swipe_before_deadline_counts_even_if_verification_finishes_after_it():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 299)
+    finish_verification = other_card_takes_over(logic)
+    wait(logic, clock, 3)                                      # xác thực chậm, đồng hồ qua mốc
+
+    assert finish_verification()["rows"] == [row("open")]
+
+
+def test_new_Phiên_after_takeover_starts_its_own_5_minutes():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 200)
+    other_card_takes_over(logic)()                             # cửa vẫn mở, B nhận tủ
+
+    assert wait(logic, clock, 299) == []
+    assert wait(logic, clock, 2) == ["door_alarm"]
+    assert close(logic)["rows"] == [row("open", user=USER_B, ng=DNC)]
+
+
+def test_same_person_swiping_before_5_minutes_extends_without_error():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 200)
+    logic.card_swiped(USER_A["card_code"])                     # gia hạn: thêm 5 phút từ lúc quẹt lại
+
+    assert wait(logic, clock, 299) == []
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_same_person_swiping_after_5_minutes_keeps_the_error():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")
+    wait(logic, clock, 301)
+
+    logic.card_swiped(USER_A["card_code"])
+    wait(logic, clock, 10)
+
+    assert logic.door_not_closed
+    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=DNC)]
+
+
+def test_extended_Phiên_can_still_pass_the_new_deadline():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 200)
+    logic.card_swiped(USER_A["card_code"])
+
+    assert wait(logic, clock, 301) == ["door_alarm"]
+
+
+def test_door_error_survives_restart():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 301)
+
+    restored = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    assert restored.restore(json.loads(json.dumps(logic.snapshot())))
+
+    assert restored.door_not_closed
+    assert close(restored)["rows"] == [row("open", ng=DNC)]
+
+
+def test_restored_open_door_gets_a_fresh_5_minutes():
+    logic = opened()
+    clock = FakeClock()
+    restored = SessionLogic(sensor_enforce=True, clock=clock, wall_clock=FakeWallClock())
+    restored.restore(json.loads(json.dumps(logic.snapshot())))
+
+    assert wait(restored, clock, 299) == []
+    assert wait(restored, clock, 2) == ["door_alarm"]
+
+
+def test_ended_Phiên_reports_its_errors_for_the_notice():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    wait(logic, clock, 301)
+
+    assert close(logic)["errors"] == [DNC]
+    logic.open(USER_B)
+    logic.door_changed(True)
+    assert close(logic)["errors"] == []

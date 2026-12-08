@@ -17,6 +17,9 @@ ROW_BORROW = "borrow"
 ROW_RETURN = "return"
 ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
 
+# Kiểu lỗi (giá trị cố định của NGName)
+NG_DOOR_NOT_CLOSED = "Door not closed"
+
 _UNKNOWN = object()
 
 
@@ -38,6 +41,16 @@ def _norm(code):
     return str(code or "").strip().upper()
 
 
+def join_ng(*names):
+    """NGName: các lỗi nối bằng ", " theo thứ tự truyền vào (lỗi thiết bị trước, Door not closed sau cùng)."""
+    out = []
+    for group in names:
+        for name in str(group or "").split(", "):
+            if name and name not in out:
+                out.append(name)
+    return ", ".join(out)
+
+
 def status_after(rows, tag, status):
     """Trạng thái của thiết bị `tag` sau khi áp các dòng lịch sử `rows` (theo thứ tự) lên `status`."""
     for r in rows:
@@ -56,15 +69,20 @@ class SessionLogic:
         Phiên không mượn / trả gì -> một dòng "mở tủ".
       - sensor_enforce=False (demo) hoặc thiết bị không có Cảm biến ô: mượn/trả theo trạng thái DB.
       - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
-      - Phiên kết thúc khi cửa đóng (hoặc HOÀN TẤT, hết giờ mở khóa mà cửa chưa mở, admin giải phóng).
+      - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên. Qua mốc mà cửa còn mở: Phiên bị NG
+        "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
+      - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (quẹt trước mốc thì Phiên cũ không bị lỗi cửa).
+        Cùng người quẹt lại: gia hạn thêm 5 phút kể từ lúc quẹt, lỗi cửa đã có vẫn giữ.
+        (Ngoài ra: HOÀN TẤT, hết giờ mở khóa mà cửa chưa mở, admin giải phóng.)
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
     def __init__(self, sensor_enforce, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5,
-                 admin_cards=()):
+                 admin_cards=(), door_limit_s=300):
         self.sensor_enforce = sensor_enforce
         self.repeat_ignore_s = repeat_ignore_s
-        self._clock = clock            # giây, đơn điệu: chống đọc lặp
+        self.door_limit_s = door_limit_s
+        self._clock = clock            # giây, đơn điệu: chống đọc lặp, mốc 5 phút
         self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
         self._admin_cards = {_norm(c) for c in admin_cards if _norm(c)}
 
@@ -73,13 +91,19 @@ class SessionLogic:
         self._sensors = {}          # Ô -> 0/1 (đã lọc nhiễu; 1 = có vật)
         self._anomalies = set()     # Ô lệch DB khi chưa có Phiên
         self._fw_reports_door = False   # firmware có báo trạng thái cửa / relay không
+        self._relay_on = None           # khóa đang hút (True) / đã nhả (False) / chưa biết (None)
+        self._door_is_open = False      # cửa đang mở (theo tín hiệu cuối cùng)
         self._recent_tx = {}        # Tem -> giờ (clock) lượt quẹt được chấp nhận, để bỏ qua đọc lặp
 
         self._reset_phien(user=None)
 
-    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False):
+    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
+        # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
+        self._deadline = self._clock() + self.door_limit_s if (user and door_opened) else None
+        self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
+        self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)
         self._opened_at = opened_at     # giờ mở tủ (wall clock)
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
@@ -104,6 +128,11 @@ class SessionLogic:
     def anomalies(self):
         """Ô lệch DB khi chưa có Phiên."""
         return set(self._anomalies)
+
+    @property
+    def door_not_closed(self):
+        """Phiên đang mở đã bị NG Door not closed (cảnh báo đỏ)."""
+        return self.in_session and self._door_ng_at is not None
 
     @property
     def rows(self):
@@ -187,29 +216,52 @@ class SessionLogic:
     def card_swiped(self, card_code):
         """
         Quẹt thẻ (chưa xác thực). Trả về:
-          verify        : không có Phiên -> lớp ngoài xác thực thẻ rồi gọi open(user)
-          resend_unlock : cùng người, cửa chưa mở -> gửi lại lệnh mở khóa
+          verify        : không có Phiên, hoặc người khác quẹt -> lớp ngoài xác thực thẻ; hợp lệ thì
+                          (nếu đang có Phiên) end("other_card") rồi open(user)
+          extend        : cùng người -> gia hạn 5 phút, khóa còn hút
+          extend_unlock : cùng người -> gia hạn 5 phút và gửi lại lệnh mở khóa (khóa đã nhả / chưa biết)
           admin_release : thẻ admin khi Phiên còn ô đỏ -> lớp ngoài gọi end("admin_force")
-          busy          : đang có Phiên (người khác, hoặc cửa đã mở) -> từ chối
         """
         code = _norm(card_code)
         if not self.in_session:
             return "verify"
         if code in self._admin_cards and self._pending:
             return "admin_release"
-        if code == _norm(self._user.get("card_code")) and not self._door_opened:
-            return "resend_unlock"
-        return "busy"
+        if code == _norm(self._user.get("card_code")):
+            if self._deadline is not None:
+                self._deadline = self._clock() + self.door_limit_s
+            return "extend" if self._relay_on else "extend_unlock"
+        self._takeover_swipe_at = self._clock()   # mốc 5 phút của Phiên cũ xét tại lúc quẹt, không phải lúc xác thực xong
+        return "verify"
+
+    def tick(self):
+        """Thời gian trôi qua (lớp ngoài gọi mỗi giây). "door_alarm" đúng một lần khi Phiên vừa bị Door not closed."""
+        if not self.in_session or self._door_ng_at is not None or self._deadline is None:
+            return None
+        if self._clock() >= self._deadline:
+            self._door_ng_at = self._deadline
+            return "door_alarm"
+        return None
+
+    def _door_ng_at_time(self, at):
+        """Phiên đã bị Door not closed tính đến thời điểm `at` chưa."""
+        if self._door_ng_at is not None and self._door_ng_at <= at:
+            return True
+        return self._deadline is not None and at >= self._deadline
 
     def open(self, user):
-        """Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ."""
-        self._reset_phien(user, opened_at=self._wall_clock())
+        """
+        Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ.
+        Nhận tủ khi cửa vẫn đang mở (người trước chưa đóng): mốc 5 phút tính từ lúc này.
+        """
+        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open)
         self._recent_tx.clear()   # chống đọc lặp chỉ trong một Phiên: người sau quẹt ngay được
         self._reconcile()
 
     def end(self, reason):
         """
-        Kết thúc Phiên. Trả về {"reason", "user", "pending", "rows", "new_anomalies"}.
+        Kết thúc Phiên. Trả về {"reason", "user", "pending", "rows", "errors", "new_anomalies"}.
+        errors: các Kiểu lỗi của Phiên (để hiện ở NOTICE).
         rows: các dòng lịch sử cần ghi, theo thứ tự; Phiên không mượn / trả gì -> một dòng "mở tủ".
         reason "door_not_opened" (tủ chưa từng mở) -> không ghi dòng nào.
         Ô đỏ còn lại trở thành anomaly ngoài Phiên.
@@ -218,7 +270,14 @@ class SessionLogic:
         if self.in_session and not rows and reason != "door_not_opened":
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
-        ended = {"reason": reason, "user": self.user, "pending": self.pending, "rows": rows}
+        at = self._clock()
+        if reason == "other_card" and self._takeover_swipe_at is not None:
+            at = self._takeover_swipe_at
+        if self.in_session and self._door_ng_at_time(at):
+            for r in rows:
+                r["ng_name"] = join_ng(r["ng_name"], NG_DOOR_NOT_CLOSED)
+        errors = [e for e in join_ng(*(r["ng_name"] for r in rows)).split(", ") if e]
+        ended = {"reason": reason, "user": self.user, "pending": self.pending, "rows": rows, "errors": errors}
         self._reset_phien(user=None)
         ended["new_anomalies"] = self._reconcile()
         return ended
@@ -233,9 +292,12 @@ class SessionLogic:
         """
         if is_open:
             self._fw_reports_door = True
+        self._door_is_open = is_open
         if not self.in_session:
             return "no_session"
         if is_open:
+            if not self._door_opened:
+                self._deadline = self._clock() + self.door_limit_s   # mốc 5 phút bắt đầu khi cửa mở
             self._door_opened = True
             return "opened"
         if self._fw_reports_door and not self._door_opened:
@@ -245,6 +307,7 @@ class SessionLogic:
     def relay_changed(self, is_on):
         """Khóa nhả (relay tắt) mà cửa chưa mở trong Phiên -> xử lý như hết giờ mở khóa."""
         self._fw_reports_door = True
+        self._relay_on = is_on
         if is_on or not self.in_session or self._door_opened:
             return None
         return self.unlock_timed_out()
@@ -282,7 +345,7 @@ class SessionLogic:
         if not self.in_session:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
-                "door_opened": self._door_opened}
+                "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None}
 
     def restore(self, state):
         """Khôi phục Phiên từ snapshot(). Trả về True nếu đã khôi phục."""
@@ -294,7 +357,8 @@ class SessionLogic:
         if not all(isinstance(r, dict) and r.get("kind") in (ROW_BORROW, ROW_RETURN) for r in rows):
             return False
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
-                          door_opened=bool(state.get("door_opened")))
+                          door_opened=bool(state.get("door_opened")),
+                          door_not_closed=bool(state.get("door_not_closed")))
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
         self._reconcile()

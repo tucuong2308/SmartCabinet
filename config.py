@@ -156,3 +156,6 @@ ALERT_BORDER = "#f5b9b9"      # Viền ô NOTICE khi cảnh báo đỏ
 EMPTY_SLOT_BG = "#f8fafc"     # Ô có trong sơ đồ nhưng DB chưa có thiết bị
 EMPTY_SLOT_FG = "#94a3b8"
 DOOR_OPEN_WARN_S = 60         # Cửa mở quá N giây -> ô "Cửa tủ" trên header nhấp nháy
+# Mốc tính lỗi "Door not closed": cửa mở trong Phiên quá N giây -> cảnh báo đỏ, Phiên bị NG (vẫn tiếp tục).
+# Cùng người quẹt thẻ lại -> gia hạn thêm N giây kể từ lúc quẹt.
+DOOR_NG_LIMIT_S = 300
