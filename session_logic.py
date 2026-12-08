@@ -99,7 +99,8 @@ class SessionLogic:
 
         self._reset_phien(user=None)
 
-    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False):
+    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
+                     empty_at_open=()):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
@@ -112,6 +113,8 @@ class SessionLogic:
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
         self._pending = {}              # Ô -> BORROW/RETURN (ô đỏ)
+        # Ô của thiết bị sẵn sàng đã trống từ lúc mở Phiên: không quy Taken without scan cho người của Phiên
+        self._empty_at_open = set(empty_at_open)
         self._pending_reminded = False
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
@@ -173,6 +176,8 @@ class SessionLogic:
         """Giá trị Cảm biến ô đã lọc nhiễu. Trả về tập Ô vừa thành anomaly (ngoài Phiên)."""
         before = set(self._anomalies)
         self._sensors[sensor] = value
+        if value == 1:
+            self._empty_at_open.discard(sensor)   # thiết bị đã được đặt lại: lấy ra lần nữa thì tính
         self._apply_sensor(sensor)
         return self._anomalies - before
 
@@ -274,7 +279,8 @@ class SessionLogic:
         Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ.
         Nhận tủ khi cửa vẫn đang mở (người trước chưa đóng): mốc 5 phút tính từ lúc này.
         """
-        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open)
+        empty = {s for s, dev in self._by_sensor.items() if dev["status"] == "available" and self._sensors.get(s) == 0}
+        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open, empty_at_open=empty)
         self._recent_tx.clear()   # chống đọc lặp chỉ trong một Phiên: người sau quẹt ngay được
         self._reconcile()
 
@@ -287,9 +293,10 @@ class SessionLogic:
         Ô đỏ còn lại trở thành anomaly ngoài Phiên.
         """
         rows = self.rows
-        if self.in_session and reason != "door_not_opened":
-            rows += self._taken_without_scan()
-        if self.in_session and not rows and reason != "door_not_opened":
+        writes_rows = self.in_session and reason != "door_not_opened"   # tủ chưa từng mở: không ghi gì
+        if writes_rows and reason != "admin_force":   # PIC giải phóng: ô đỏ để lại kiểm tra
+            rows += self._borrow_taken_without_scan()
+        if writes_rows and not rows:
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
         at = self._clock()
@@ -304,23 +311,27 @@ class SessionLogic:
         ended["new_anomalies"] = self._reconcile()
         return ended
 
-    def _taken_without_scan(self):
+    def _borrow_taken_without_scan(self):
         """
-        Ô của thiết bị sẵn sàng bị trống mà không được quẹt: một dòng Mượn đứng tên người của Phiên,
-        thiết bị chuyển sang đang mượn. Chỉ khi chạy có cảm biến (sensor_enforce).
+        Ô của thiết bị sẵn sàng bị trống mà không được quẹt: chuyển thiết bị sang đang mượn và trả về các dòng
+        Mượn đứng tên người của Phiên kèm Taken without scan. Chỉ khi chạy có cảm biến (sensor_enforce),
+        Ô đang có tín hiệu, và Ô không trống sẵn từ lúc mở Phiên.
         """
         if not self.sensor_enforce:
             return []
         rows = []
         for sensor, action in list(self._pending.items()):
-            if action != BORROW:
+            if action != BORROW or sensor in self._empty_at_open or self._sensors.get(sensor) != 0:
                 continue
             dev = self._by_sensor[sensor]
             dev["status"] = "borrowed"
             del self._pending[sensor]
-            rows.append({"kind": ROW_BORROW, "tag": dev["id"], "control_no": dev["name"], "user": dict(self._user),
-                         "time": self._wall_clock(), "ng_name": NG_TAKEN_WITHOUT_SCAN})
+            rows.append(self._device_row(ROW_BORROW, dev, NG_TAKEN_WITHOUT_SCAN))
         return rows
+
+    def _device_row(self, kind, dev, ng_name=""):
+        return {"kind": kind, "tag": dev["id"], "control_no": dev["name"], "user": dict(self._user),
+                "time": self._wall_clock(), "ng_name": ng_name}
 
     def door_changed(self, is_open):
         """
@@ -385,7 +396,8 @@ class SessionLogic:
         if not self.in_session:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
-                "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None}
+                "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None,
+                "empty_at_open": sorted(self._empty_at_open)}
 
     def restore(self, state):
         """Khôi phục Phiên từ snapshot(). Trả về True nếu đã khôi phục."""
@@ -398,7 +410,8 @@ class SessionLogic:
             return False
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
                           door_opened=bool(state.get("door_opened")),
-                          door_not_closed=bool(state.get("door_not_closed")))
+                          door_not_closed=bool(state.get("door_not_closed")),
+                          empty_at_open=[x for x in state.get("empty_at_open") or [] if isinstance(x, str)])
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
         self._reconcile()
@@ -432,9 +445,7 @@ class SessionLogic:
 
         self._recent_tx[tag] = self._clock()
         dev["status"] = "borrowed" if action == BORROW else "available"
-        self._rows.append({"kind": ROW_BORROW if action == BORROW else ROW_RETURN, "tag": tag,
-                           "control_no": dev["name"], "user": dict(self._user),
-                           "time": self._wall_clock(), "ng_name": ""})
+        self._rows.append(self._device_row(ROW_BORROW if action == BORROW else ROW_RETURN, dev))
         if dev["sensor"]:
             self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))

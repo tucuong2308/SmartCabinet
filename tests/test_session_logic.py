@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from session_logic import BORROW, NG_DOOR_NOT_CLOSED, RETURN, SessionLogic
+from session_logic import BORROW, NG_DOOR_NOT_CLOSED, NG_TAKEN_WITHOUT_SCAN, RETURN, SessionLogic
 
 USER_A = {"code": "136392", "name": "Trần Văn Bình", "dept": "PE1", "card_code": "11111"}
 USER_B = {"code": "100001", "name": "Lê Thị Cúc", "dept": "PE2", "card_code": "22222"}
@@ -296,7 +296,7 @@ def test_Ô_mismatch_outside_Phiên_is_anomaly_then_red_Ô_in_Phiên():
     assert logic.pending == {"S1": BORROW}
 
 
-TWS = "Taken without scan"
+TWS = NG_TAKEN_WITHOUT_SCAN
 
 
 def test_borrow_3_taken_without_scan_is_borrowed_by_the_Phiên_person():
@@ -322,7 +322,7 @@ def test_borrow_4_taken_without_scan_and_door_not_closed():
     assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", ng=f"{TWS}, {DNC}")]
 
 
-def test_taken_without_scan_comes_after_scanned_rows():
+def test_taken_without_scan_comes_after_rows_of_Quẹt_thiết_bị():
     logic = opened()
     logic.device_scanned("TAG2")                                # trả TAG2
     logic.sensor_changed("S1", 0)
@@ -338,7 +338,7 @@ def test_taken_and_put_back_without_scan_writes_nothing():
     assert close(logic)["rows"] == [row("open")]
 
 
-def test_lock_released_without_door_opening_charges_no_taken_without_scan():
+def test_lock_released_without_door_opening_charges_no_Taken_without_scan():
     logic = make()
     logic.door_changed(False)
     logic.sensor_changed("S1", 0)                               # Ô đã trống từ trước
@@ -348,6 +348,55 @@ def test_lock_released_without_door_opening_charges_no_taken_without_scan():
     ended = logic.end("door_not_opened")
     assert ended["rows"] == []
     assert ended["new_anomalies"] == {"S1"}
+
+
+def test_Ô_already_empty_before_Phiên_is_not_charged_to_its_person():
+    logic = make()
+    logic.sensor_changed("S1", 0)                               # Ô trống từ trước (anomaly)
+    logic.open(USER_B)
+    logic.door_changed(True)
+
+    ended = close(logic)
+
+    assert ended["rows"] == [row("open", user=USER_B)]
+    assert ended["new_anomalies"] == {"S1"}
+
+
+def test_Ô_empty_before_Phiên_put_back_then_taken_is_charged():
+    logic = make()
+    logic.sensor_changed("S1", 0)
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.sensor_changed("S1", 1)                               # thiết bị được đặt lại
+    logic.sensor_changed("S1", 0)                               # rồi lại bị lấy, không quẹt
+
+    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", user=USER_B, ng=TWS)]
+
+
+def test_Ô_empty_before_Phiên_survives_restart():
+    logic = make()
+    logic.sensor_changed("S1", 0)
+    logic.open(USER_B)
+    logic.door_changed(True)
+
+    restored = run_after_restart(logic.snapshot(), sensors=(("S1", 0), ("S2", 0)))
+
+    assert close(restored)["rows"] == [row("open", user=USER_B)]
+
+
+def test_no_Taken_without_scan_when_Ô_reading_is_lost():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+    logic.forget_sensor_readings()                              # mất kết nối Mega: không biết Ô ra sao
+
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_PIC_release_does_not_charge_Taken_without_scan():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+
+    assert logic.end("admin_force")["rows"] == [row("open")]
 
 
 def test_without_sensor_enforce_empty_Ô_stays_anomaly():
