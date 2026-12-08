@@ -106,6 +106,7 @@ class SessionLogic:
         self._sensors = {}          # Ô -> 0/1 (đã lọc nhiễu; 1 = có vật)
         self._anomalies = set()     # Ô lệch DB khi chưa có Phiên
         self._fw_reports_door = False   # firmware có báo trạng thái cửa / relay không
+        self._door_open_seen = False    # đã từng nhận tín hiệu cửa mở (không có: mốc tính từ lúc mở Phiên)
         self._relay_on = None           # khóa đang hút (True) / đã nhả (False) / chưa biết (None)
         self._door_is_open = False      # cửa đang mở (theo tín hiệu cuối cùng)
         self._recent_tx = {}        # Tem -> giờ (clock) lượt quẹt được chấp nhận, để bỏ qua đọc lặp
@@ -113,12 +114,12 @@ class SessionLogic:
         self._reset_phien(user=None)
 
     def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
-                     mismatch_at_open=()):
+                     mismatch_at_open=(), unread_at_open=()):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
         self._door_deadline = None
-        if user and (door_opened or not self._fw_reports_door):
+        if user and (door_opened or not self._door_open_seen):
             # Firmware cũ không báo cửa mở: tính mốc từ lúc mở Phiên; có tín hiệu cửa mở thì tính lại từ đó
             self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
@@ -130,6 +131,7 @@ class SessionLogic:
         # Ô đã lệch DB từ lúc mở Phiên (trống / có vật sẵn): không quy lỗi "without scan" cho người của Phiên,
         # trừ khi Ô đổi trạng thái trong Phiên
         self._mismatch_at_open = set(mismatch_at_open)
+        self._unread_at_open = set(unread_at_open)   # Ô chưa có tín hiệu lúc mở Phiên: tín hiệu đầu tiên là gốc
         self._pending_reminded = False
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
@@ -193,7 +195,11 @@ class SessionLogic:
         before = set(self._anomalies)
         old = self._sensors.get(sensor)
         self._sensors[sensor] = value
-        if old is not None and old != value:
+        if sensor in self._unread_at_open:
+            self._unread_at_open.discard(sensor)
+            if self._mismatches_db(sensor):
+                self._mismatch_at_open.add(sensor)
+        elif old is not None and old != value:
             self._mismatch_at_open.discard(sensor)   # Ô đổi trạng thái trong Phiên: có người thao tác
         self._apply_sensor(sensor)
         return self._anomalies - before
@@ -203,6 +209,11 @@ class SessionLogic:
         self._sensors.clear()
         self._anomalies.clear()
 
+    def _mismatches_db(self, sensor):
+        """Ô lệch bảng current: thiết bị sẵn sàng mà Ô trống, hoặc đang mượn mà Ô có vật."""
+        dev = self._by_sensor.get(sensor)
+        return dev is not None and (dev["status"], self._sensors.get(sensor)) in (("available", 0), ("borrowed", 1))
+
     def _evaluate(self, sensor):
         """BORROW / RETURN nếu Ô lệch DB, None nếu khớp, _UNKNOWN nếu chưa có tín hiệu hoặc chưa gán."""
         dev = self._by_sensor.get(sensor)
@@ -211,11 +222,9 @@ class SessionLogic:
             return _UNKNOWN
         if any(r.get("tag") == dev["id"] for r in self._rows):
             return None   # đã quẹt trong Phiên này: không còn là ô chờ quẹt
-        if dev["status"] == "available" and value == 0:
-            return BORROW
-        if dev["status"] == "borrowed" and value == 1:
-            return RETURN
-        return None
+        if not self._mismatches_db(sensor):
+            return None
+        return BORROW if dev["status"] == "available" else RETURN
 
     def _apply_sensor(self, sensor):
         action = self._evaluate(sensor)
@@ -296,9 +305,9 @@ class SessionLogic:
         Mở Phiên cho người dùng đã xác thực (lệnh mở khóa đã gửi được). Anomaly chuyển thành ô đỏ.
         Nhận tủ khi cửa vẫn đang mở (người trước chưa đóng): mốc 5 phút tính từ lúc này.
         """
-        mismatch = {s for s, dev in self._by_sensor.items()
-                    if (dev["status"], self._sensors.get(s)) in (("available", 0), ("borrowed", 1))}
-        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open, mismatch_at_open=mismatch)
+        self._reset_phien(user, opened_at=self._wall_clock(), door_opened=self._door_is_open,
+                          mismatch_at_open=[s for s in self._by_sensor if self._mismatches_db(s)],
+                          unread_at_open=[s for s in self._by_sensor if self._sensors.get(s) is None])
         self._recent_tx.clear()   # chống đọc lặp chỉ trong một Phiên: người sau quẹt ngay được
         self._reconcile()
 
@@ -373,12 +382,14 @@ class SessionLogic:
         """
         if is_open:
             self._fw_reports_door = True
+            self._door_open_seen = True
         self._door_is_open = is_open
         if not self.in_session:
             return "no_session"
         if is_open:
             if not self._door_opened:
                 self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
+                self._door_ng_at = None         # lỗi theo mốc dự phòng (từ lúc mở Phiên) không còn đúng
             self._door_opened = True
             return "opened"
         if self._fw_reports_door and not self._door_opened:
@@ -441,7 +452,8 @@ class SessionLogic:
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
                           door_opened=bool(state.get("door_opened")),
                           door_not_closed=bool(state.get("door_not_closed")),
-                          mismatch_at_open=[x for x in state.get("mismatch_at_open") or [] if isinstance(x, str)])
+                          mismatch_at_open=[x for x in state.get("mismatch_at_open", state.get("empty_at_open")) or []
+                                            if isinstance(x, str)])
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
             dev["borrower"] = borrower_after(self._rows, dev["id"], dev.get("borrower"))

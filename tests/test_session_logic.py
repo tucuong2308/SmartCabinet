@@ -1018,3 +1018,58 @@ def test_no_Returned_without_scan_without_sensor_enforce_or_when_door_never_open
     logic.sensor_changed("S2", 1)
     logic.relay_changed(False)
     assert logic.end("door_not_opened")["rows"] == []
+
+
+def test_Ô_without_reading_at_Phiên_open_is_judged_by_its_first_reading():
+    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic.set_devices(devices())                                # Mega chưa gửi gì
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.sensor_changed("S1", 1)
+    logic.sensor_changed("S2", 1)                               # Ô của TAG2 (đang mượn) có vật sẵn
+
+    assert close(logic)["rows"] == [row("open", user=USER_B)]
+
+
+def test_Ô_without_reading_at_open_then_changed_in_Phiên_is_charged():
+    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic.set_devices(devices())
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.sensor_changed("S1", 1)
+    logic.sensor_changed("S1", 0)                               # lấy ra trong Phiên
+
+    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", user=USER_B, ng=TWS)]
+
+
+def test_late_door_open_signal_clears_the_old_firmware_alarm():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.open(USER_A)
+    wait(logic, clock, 301)                                     # mốc dự phòng (từ lúc mở Phiên) đã qua
+    logic.door_changed(True)                                    # tín hiệu cửa mở mới tới: tính lại từ đây
+
+    assert not logic.door_not_closed
+    assert close(logic)["rows"] == [row("open")]
+
+
+def test_firmware_reporting_only_the_lock_still_counts_from_Phiên_open():
+    clock = FakeClock()
+    logic = make(clock=clock)
+    logic.relay_changed(True)                                   # báo RELAY nhưng không báo cửa mở
+    logic.open(USER_A)
+
+    assert wait(logic, clock, 301) == ["door_alarm"]
+
+
+def test_restore_reads_the_previous_snapshot_key_for_Ô_empty_at_open():
+    logic = make()
+    logic.sensor_changed("S1", 0)
+    logic.open(USER_B)
+    logic.door_changed(True)
+    saved = logic.snapshot()
+    saved["empty_at_open"] = saved.pop("mismatch_at_open")     # Phiên lưu bằng bản trước
+
+    restored = run_after_restart(saved, sensors=(("S1", 0), ("S2", 0)))
+
+    assert close(restored)["rows"] == [row("open", user=USER_B)]
