@@ -14,7 +14,7 @@ Các trường hợp lỗi mới (Taken without scan, Returned without scan, Ret
 Bảng lịch sử là nhật ký thao tác: mỗi lần Mượn, mỗi lần Trả, và mỗi Phiên không lấy thiết bị là **một dòng riêng**.
 
 - Dòng Mượn: có `borrowDate`; các cột `return*` để NULL.
-- Dòng Trả: có `returnStatus='Returned'`, `returnDate`, `returnVerifier` (người thực sự trả); `borrowDate` để NULL; `borrower`/`Borrow_Name` là người mượn gốc.
+- Dòng Trả: có `returnStatus='Returned'`, `returnDate`, `returnVerifier` (người kiểm tra thiết bị, hiện cố định `175885`); `borrowDate` để NULL.
 - Dòng Phiên không lấy thiết bị: `controlNo` NULL.
 - Lỗi ghi vào `NGName` (tiếng Anh, cách nhau bởi `, `).
 - Ai đang giữ thiết bị nào thì xem ở bảng current, không suy ra từ lịch sử.

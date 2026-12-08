@@ -235,7 +235,8 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
 ### Q35 — Ai là "người" trên dòng trả
 - Đề xuất: `borrower` = người mượn gốc, `returnVerifier` = người thực sự quẹt trả.
 - Trả lời: `borrower` là mã nhân viên, `Borrow_Name` là tên.
-- **Chốt (cách hiểu, chờ xác nhận nếu cần):** trên dòng trả, `borrower`/`Borrow_Name` = người mượn gốc; `returnVerifier` = mã người thực sự trả.
+- Trả lời bổ sung: `returnVerifier` hiện tại cứ để là `175885` — đây là **người kiểm tra thiết bị**, không phải người trả.
+- **Chốt:** `returnVerifier` = mã người kiểm tra thiết bị, cố định `175885` (đặt trong cấu hình). Ai là người trên dòng trả: xem Q41.
 
 ### Q36 — Dòng cho phiên không lấy gì
 - Đề xuất: `controlNo`/`equipmentName`/`Category` NULL; `borrower` = người mở; `borrowDate` = giờ mở; `NGName` trống hoặc `Door not closed`.
