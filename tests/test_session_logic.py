@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from session_logic import BORROW, NG_DOOR_NOT_CLOSED, NG_TAKEN_WITHOUT_SCAN, RETURN, SessionLogic
+from session_logic import (BORROW, NG_DOOR_NOT_CLOSED, NG_RETURNED_BY_ANOTHER_PERSON, NG_TAKEN_WITHOUT_SCAN, RETURN,
+                           SessionLogic)
 
 USER_A = {"code": "136392", "name": "Trần Văn Bình", "dept": "PE1", "card_code": "11111"}
 USER_B = {"code": "100001", "name": "Lê Thị Cúc", "dept": "PE2", "card_code": "22222"}
@@ -36,7 +37,7 @@ class FakeWallClock:
 def devices():
     return [
         {"id": "TAG1", "sensor": "S1", "status": "available", "name": "HS-01"},
-        {"id": "TAG2", "sensor": "S2", "status": "borrowed", "name": "HS-02"},
+        {"id": "TAG2", "sensor": "S2", "status": "borrowed", "name": "HS-02", "borrower": "136392"},   # USER_A
         {"id": "TAG3", "sensor": "", "status": "available", "name": "NO-SENSOR"},
     ]
 
@@ -808,3 +809,89 @@ def test_ended_Phiên_reports_its_errors_for_the_notice():
     logic.open(USER_B)
     logic.door_changed(True)
     assert close(logic)["errors"] == []
+
+
+# ---------------------------------------------------------------- Returned by another person (Trả 5, 6)
+RBAP = NG_RETURNED_BY_ANOTHER_PERSON
+
+
+def test_return_5_by_another_person_is_accepted_in_the_name_of_who_returns():
+    logic = opened(user=USER_B)                                 # TAG2 do USER_A mượn
+
+    assert logic.device_scanned("TAG2").action == RETURN
+    ended = close(logic)
+
+    assert ended["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RBAP)]
+    assert ended["errors"] == [RBAP]
+
+
+def test_return_6_by_another_person_with_door_not_closed():
+    clock = FakeClock()
+    logic = opened(clock=clock, user=USER_B)
+    logic.device_scanned("TAG2")
+    wait(logic, clock, 301)
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=f"{RBAP}, {DNC}")]
+
+
+def test_return_by_the_borrower_has_no_error():
+    logic = opened()
+    logic.device_scanned("TAG2")
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
+
+
+def test_return_with_unknown_borrower_has_no_error():
+    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic.set_devices([dict(d, borrower=None) for d in devices()])
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.device_scanned("TAG2")
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B)]
+
+
+def test_borrower_comparison_ignores_case_and_spaces():
+    logic = SessionLogic(sensor_enforce=True, clock=FakeClock(), wall_clock=FakeWallClock())
+    logic.set_devices([dict(d, borrower=" 136392 ") for d in devices()])
+    logic.open(USER_A)
+    logic.door_changed(True)
+    logic.device_scanned("TAG2")
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
+
+
+def test_device_borrowed_in_earlier_Phiên_returned_by_another_person():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")                                # A mượn TAG1
+    clock.advance(10)
+    other_card_takes_over(logic)()                              # B nhận tủ, chưa tải lại DB
+    clock.advance(10)
+
+    assert logic.device_scanned("TAG1").action == RETURN
+    assert close(logic)["rows"] == [row("return", "TAG1", "HS-01", user=USER_B, ng=RBAP)]
+
+
+def test_Taken_without_scan_makes_the_Phiên_person_the_borrower():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+    close(logic)
+    logic.open(USER_B)
+    logic.door_changed(True)
+    logic.device_scanned("TAG1")
+
+    assert close(logic)["rows"] == [row("return", "TAG1", "HS-01", user=USER_B, ng=RBAP)]
+
+
+def test_borrower_survives_DB_reload_during_Phiên():
+    clock = FakeClock()
+    logic = opened(clock=clock, user=USER_B)
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")                                # B mượn TAG1 trong Phiên
+    logic.set_devices(devices())                                # DB chưa biết (dòng chưa gửi)
+    clock.advance(10)
+
+    assert logic.device_scanned("TAG1").action == RETURN
+    assert [r["ng_name"] for r in close(logic)["rows"]] == ["", ""]

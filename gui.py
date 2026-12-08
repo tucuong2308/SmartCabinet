@@ -811,7 +811,9 @@ class SmartCabinetApp:
     def _sync_devices(self):
         """Đưa danh sách thiết bị (DB) đang hiển thị vào logic Phiên."""
         before = self._session_view()
-        new_anomalies = self.session.set_devices([card["data"] for card in self._card_list])
+        new_anomalies = self.session.set_devices(
+            [dict(card["data"], borrower=(card["data"].get("raw_data") or {}).get("LENDING_Requester"))
+             for card in self._card_list])
         self._refresh_session_view(before, new_anomalies)
 
     def _announce_anomalies(self, new_anomalies):

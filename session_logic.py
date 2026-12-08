@@ -20,6 +20,7 @@ ROW_OPEN = "open"            # Phiên mở tủ mà không mượn / trả gì
 # Kiểu lỗi (giá trị cố định của NGName)
 NG_DOOR_NOT_CLOSED = "Door not closed"
 NG_TAKEN_WITHOUT_SCAN = "Taken without scan"
+NG_RETURNED_BY_ANOTHER_PERSON = "Returned by another person"
 
 _UNKNOWN = object()
 
@@ -58,6 +59,14 @@ def status_after(rows, tag, status):
         if r.get("tag") == tag and r.get("kind") in (ROW_BORROW, ROW_RETURN):
             status = "borrowed" if r["kind"] == ROW_BORROW else "available"
     return status
+
+
+def borrower_after(rows, tag, borrower):
+    """Người mượn (mã) của thiết bị `tag` sau khi áp các dòng `rows` lên `borrower` (LENDING_Requester của DB)."""
+    for r in rows:
+        if r.get("tag") == tag and r.get("kind") in (ROW_BORROW, ROW_RETURN):
+            borrower = (r.get("user") or {}).get("code") if r["kind"] == ROW_BORROW else None
+    return borrower
 
 
 class SessionLogic:
@@ -160,7 +169,8 @@ class SessionLogic:
         for d in devices:
             tag = d.get("id")
             dev = {"id": tag, "sensor": d.get("sensor") or "", "name": d.get("name"),
-                   "status": status_after(self._rows, tag, d.get("status", "available"))}
+                   "status": status_after(self._rows, tag, d.get("status", "available")),
+                   "borrower": borrower_after(self._rows, tag, d.get("borrower"))}
             if tag:
                 self._by_tag[tag] = dev
             if dev["sensor"]:
@@ -324,7 +334,7 @@ class SessionLogic:
             if action != BORROW or sensor in self._empty_at_open or self._sensors.get(sensor) != 0:
                 continue
             dev = self._by_sensor[sensor]
-            dev["status"] = "borrowed"
+            dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
             del self._pending[sensor]
             rows.append(self._device_row(ROW_BORROW, dev, NG_TAKEN_WITHOUT_SCAN))
         return rows
@@ -414,6 +424,7 @@ class SessionLogic:
                           empty_at_open=[x for x in state.get("empty_at_open") or [] if isinstance(x, str)])
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
+            dev["borrower"] = borrower_after(self._rows, dev["id"], dev.get("borrower"))
         self._reconcile()
         return True
 
@@ -444,8 +455,15 @@ class SessionLogic:
                 return ScanDecision(False, "take_out_first", device=dict(dev))   # Ô vẫn có vật
 
         self._recent_tx[tag] = self._clock()
-        dev["status"] = "borrowed" if action == BORROW else "available"
-        self._rows.append(self._device_row(ROW_BORROW if action == BORROW else ROW_RETURN, dev))
+        if action == BORROW:
+            self._rows.append(self._device_row(ROW_BORROW, dev))
+            dev["status"], dev["borrower"] = "borrowed", self._user.get("code")
+        else:
+            # Trả: người quẹt khác Người mượn -> vẫn nhận trả, dòng đứng tên người thực sự trả
+            borrower = _norm(dev.get("borrower"))
+            other = bool(borrower) and borrower != _norm(self._user.get("code"))
+            self._rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_BY_ANOTHER_PERSON if other else ""))
+            dev["status"], dev["borrower"] = "available", None
         if dev["sensor"]:
             self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))
