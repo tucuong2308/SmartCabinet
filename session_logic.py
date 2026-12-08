@@ -323,7 +323,8 @@ class SessionLogic:
         rows = self.rows
         writes_rows = self.in_session and reason != "door_not_opened"   # tủ chưa từng mở: không ghi gì
         if writes_rows and reason != "admin_force":   # PIC giải phóng: ô đỏ để lại kiểm tra
-            rows += self._judge_Ô(rows)
+            returned_to_empty_Ô = self._mark_wrong_return_position(rows)
+            rows += self._settle_unscanned_Ô(skip=self._misplaced_into(returned_to_empty_Ô))
         if writes_rows and not rows:
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
@@ -339,36 +340,48 @@ class SessionLogic:
         ended["new_anomalies"] = self._reconcile()
         return ended
 
-    def _judge_Ô(self, rows):
+    def _mark_wrong_return_position(self, rows):
         """
-        Chốt lỗi theo Cảm biến ô lúc Phiên kết thúc. Gắn Wrong return position lên `rows` (tại chỗ) và trả về
-        các dòng sinh thêm cho Ô chưa được quẹt.
-          - Thiết bị đã quẹt trả (dòng cuối của nó là Trả) mà Ô của nó trống -> Wrong return position.
-          - Đặt nhầm Ô: đúng một thiết bị như trên và đúng một Ô của thiết bị đang mượn có vật mà không được quẹt
-            -> Ô kia không sinh thêm Returned without scan. Nhiều nghĩa hơn thì ghi theo sự thật đo được.
+        Thiết bị đã quẹt trả (dòng cuối của nó trong Phiên là Trả) mà Ô của nó trống lúc Phiên kết thúc:
+        gắn Wrong return position lên dòng đó (sửa `rows` tại chỗ). Trả về các dòng đã gắn.
         """
         if not self.sensor_enforce:
             return []
-        last = {r["tag"]: r for r in rows if r.get("tag")}
-        wrong = [r for tag, r in last.items() if r["kind"] == ROW_RETURN and self._by_tag.get(tag)
-                 and self._sensors.get(self._by_tag[tag]["sensor"]) == 0]
-        for r in wrong:
+        last_row_by_tag = {r["tag"]: r for r in rows if r.get("tag")}
+        marked = [r for tag, r in last_row_by_tag.items() if r["kind"] == ROW_RETURN and self._Ô_empty(tag)]
+        for r in marked:
             r["ng_name"] = join_ng(r["ng_name"], NG_WRONG_RETURN_POSITION)
-        full = [s for s, action in self._pending.items() if action == RETURN and self._charges_unscanned(s)]
-        misplaced = set(full) if len(wrong) == 1 and len(full) == 1 else set()
-        return self._settle_unscanned_Ô(skip=misplaced)
+        return marked
+
+    def _misplaced_into(self, returned_to_empty_Ô):
+        """
+        Đặt nhầm Ô: đúng một thiết bị quẹt trả mà Ô trống và đúng một Ô của thiết bị đang mượn có vật mà không được
+        quẹt -> Ô đó (không sinh thêm Returned without scan). Nhiều nghĩa hơn: không suy luận, ghi theo sự thật đo được.
+        """
+        unscanned_full_Ô = [s for s, action in self._pending.items()
+                            if action == RETURN and self._charges_unscanned(s)]
+        if len(returned_to_empty_Ô) == 1 and len(unscanned_full_Ô) == 1:
+            return set(unscanned_full_Ô)
+        return set()
+
+    def _Ô_empty(self, tag):
+        """Ô của thiết bị `tag` đang có tín hiệu "trống" (không có cảm biến / chưa có tín hiệu: False)."""
+        dev = self._by_tag.get(tag)
+        return dev is not None and bool(dev["sensor"]) and self._sensors.get(dev["sensor"]) == 0
 
     def _charges_unscanned(self, sensor):
         """Ô đỏ có thể quy lỗi "without scan": Ô đang có tín hiệu và không lệch sẵn từ lúc mở Phiên."""
         return sensor not in self._mismatch_at_open and self._sensors.get(sensor) is not None
 
-    def _settle_unscanned_Ô(self, skip=()):
+    def _settle_unscanned_Ô(self, skip):
         """
         Ô đỏ chưa được quẹt lúc Phiên kết thúc, đứng tên người của Phiên:
           - Ô của thiết bị sẵn sàng bị trống  -> dòng Mượn + Taken without scan, thiết bị sang đang mượn;
           - Ô của thiết bị đang mượn có vật   -> dòng Trả + Returned without scan, thiết bị về sẵn sàng.
         Chỉ Ô _charges_unscanned; bỏ qua các Ô trong `skip` (đã quy cho đặt nhầm).
         """
+        if not self.sensor_enforce:
+            return []
         rows = []
         for sensor, action in list(self._pending.items()):
             if sensor in skip or not self._charges_unscanned(sensor):

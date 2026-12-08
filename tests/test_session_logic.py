@@ -1130,7 +1130,7 @@ def test_return_put_in_its_own_Ô_has_no_error():
     assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
 
 
-def many_borrowed(clock=None, user=USER_A):
+def many_borrowed(clock=None):
     """TAG2, TAG4, TAG5, TAG6 đều do USER_A mượn, Ô S2, S4, S5, S6 trống."""
     logic = SessionLogic(sensor_enforce=True, clock=clock or FakeClock(), wall_clock=FakeWallClock())
     extra = [{"id": f"TAG{n}", "sensor": f"S{n}", "status": "borrowed", "name": f"HS-0{n}", "borrower": "136392"}
@@ -1138,7 +1138,7 @@ def many_borrowed(clock=None, user=USER_A):
     logic.set_devices(devices() + extra)
     for sensor, value in (("S1", 1), ("S2", 0), ("S4", 0), ("S5", 0), ("S6", 0)):
         logic.sensor_changed(sensor, value)
-    logic.open(user)
+    logic.open(USER_A)
     logic.door_changed(True)
     return logic
 
@@ -1199,3 +1199,10 @@ def test_no_wrong_return_position_without_reading_or_sensor_enforce():
     logic.device_scanned("TAG2")
     logic.forget_sensor_readings()                              # mất kết nối Mega
     assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
+
+
+def test_returned_into_an_available_device_Ô_is_only_wrong_return_position():
+    logic = opened()
+    logic.device_scanned("TAG2")                                # TAG2 đặt vào Ô S1 (đã có TAG1) -> Ô S2 trống
+
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=WRP)]
