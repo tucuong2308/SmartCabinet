@@ -107,6 +107,7 @@ CELL_AVAILABLE_COLORS = ("#dcfce7", "#4ade80", "#166534", "#22c55e")    # Xanh l
 CELL_BORROWED_COLORS = ("#94a3b8", "#475569", "#ffffff", "#475569")     # Xám: đang được mượn
 CELL_TAKEN_COLORS = ("#dc2626", "#7f1d1d", "#ffffff", "#ffffff")        # Đỏ: đã LẤY ra, chờ quét để MƯỢN
 CELL_PLACED_COLORS = ("#ea580c", "#7c2d12", "#ffffff", "#ffffff")       # Cam: đã ĐẶT vào, chờ quét để TRẢ
+CELL_RETURNING_COLORS = ("#2563eb", "#1e3a8a", "#ffffff", "#ffffff")    # Xanh dương: đã quẹt TRẢ, chờ đặt vào Ô
 CELL_ANOMALY_COLORS = ("#fde047", "#ca8a04", "#713f12", "#ca8a04")      # Vàng: lệch DB khi chưa mở phiên (NG)
 CELL_PROCESSING_COLORS = ("#7c3aed", "#4c1d95", "#ffffff", "#ffffff")   # Tím: đang gửi giao dịch
 BLINK_ALT_BORDER = "#ffffff"  # Viền nhấp nháy của ô đang chờ quét

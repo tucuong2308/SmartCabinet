@@ -25,6 +25,7 @@ CELL_AVAILABLE = "available"
 CELL_BORROWED = "borrowed"
 CELL_TAKEN = "taken"            # trong phiên: thiết bị "available" đã bị LẤY ra -> chờ quét để MƯỢN
 CELL_PLACED = "placed"          # trong phiên: thiết bị "borrowed" đã được ĐẶT vào -> chờ quét để TRẢ
+CELL_RETURNING = "returning"    # trong phiên: đã quẹt TRẢ, Ô chưa báo có thiết bị -> chờ đặt vào
 CELL_ANOMALY = "anomaly"        # ngoài phiên: cảm biến lệch với DB
 
 # state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
@@ -33,9 +34,10 @@ CELL_STYLES = {
     CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Đang mượn"},
     CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "blink": True, "legend": "Đã lấy - quét"},
     CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "blink": True, "legend": "Đã đặt - quét"},
+    CELL_RETURNING:  {"colors": CELL_RETURNING_COLORS, "blink": True, "legend": "Đã trả - đặt vào ô"},
     CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "blink": False, "legend": "NG"},
 }
-LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_ANOMALY)
+LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_RETURNING, CELL_ANOMALY)
 
 HEADER_HEIGHT = 58
 FOOTER_HEIGHT = 22
@@ -951,6 +953,10 @@ class SmartCabinetApp:
                               f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "put_first":
+            print(f"[UHF] Bỏ qua {uhf_id}: vừa quẹt trả, chưa đặt vào ô {device.get('sensor', '')}")
+            self._show_banner(f"↩️ [{device.get('name', 'N/A')}] vừa được TRẢ.\n"
+                              f"Hãy đặt vào ô {device.get('sensor', '')}.", RETURN_BTN_BG, 2500)
         elif decision.reason == "sensor_unknown":
             self._show_banner(f"⚠️ Chưa có tín hiệu cảm biến ô {device.get('sensor', '')}.\n"
                               f"Chưa mượn được [{device.get('name', 'N/A')}], vui lòng báo PIC.", WARN_BG, 3000)
@@ -1187,6 +1193,8 @@ class SmartCabinetApp:
             return CELL_TAKEN
         if action == ACTION_RETURN:
             return CELL_PLACED
+        if item.get("id") in self.session.awaiting_put:
+            return CELL_RETURNING
         if sensor and sensor in self.anomalies:
             return CELL_ANOMALY
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
