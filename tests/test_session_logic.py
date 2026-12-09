@@ -488,7 +488,8 @@ def test_Ô_already_empty_before_Phiên_is_not_charged_to_its_person():
     assert ended["new_anomalies"] == {"S1"}
 
 
-def test_Ô_empty_before_Phiên_put_back_then_taken_is_charged():
+def test_Ô_empty_before_Phiên_put_back_then_taken_is_not_charged():
+    """Trước / sau (Q45): Ô trống lúc mở và trống lúc kết thúc -> không ghi gì, dù giữa chừng có đổi."""
     logic = make()
     logic.sensor_changed("S1", 0)
     logic.open(USER_B)
@@ -496,7 +497,7 @@ def test_Ô_empty_before_Phiên_put_back_then_taken_is_charged():
     logic.sensor_changed("S1", 1)                               # thiết bị được đặt lại
     logic.sensor_changed("S1", 0)                               # rồi lại bị lấy, không quẹt
 
-    assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", user=USER_B, ng=TWS)]
+    assert close(logic)["rows"] == [row("open", user=USER_B)]
 
 
 def test_Ô_empty_before_Phiên_survives_restart():
@@ -586,7 +587,7 @@ def test_restored_Phiên_does_not_borrow_the_same_device_twice():
 
     restored = run_after_restart(logic.snapshot(), scans_after=["TAG1"], sensors=(("S1", 0), ("S2", 0)))
 
-    assert [r["kind"] for r in close(restored)["rows"]] == ["borrow", "return"]
+    assert [r["kind"] for r in close(restored)["rows"]] == ["borrow"]   # thiết bị vẫn ở ngoài: chỉ một dòng Mượn
 
 
 def test_restored_Phiên_without_scans_still_writes_open_row_with_original_time():
@@ -949,7 +950,7 @@ def test_Taken_without_scan_makes_the_Phiên_person_the_borrower():
     assert close(logic)["rows"] == [row("return", "TAG1", "HS-01", user=USER_B, ng=RBAP)]
 
 
-def test_borrower_survives_DB_reload_during_Phiên():
+def test_DB_reload_during_Phiên_keeps_the_state_at_open():
     clock = FakeClock()
     logic = opened(clock=clock, user=USER_B)
     logic.sensor_changed("S1", 0)
@@ -959,7 +960,7 @@ def test_borrower_survives_DB_reload_during_Phiên():
 
     assert logic.device_scanned("TAG1").action == RETURN
     logic.sensor_changed("S1", 1)                               # đặt vào đúng Ô
-    assert [r["ng_name"] for r in close(logic)["rows"]] == ["", ""]
+    assert close(logic)["rows"] == [row("open", user=USER_B)]  # trước / sau như nhau: không ghi gì
 
 
 def test_return_by_another_person_survives_restart():
@@ -1059,7 +1060,7 @@ def test_Ô_already_full_before_Phiên_is_not_charged_to_its_person():
     assert ended["new_anomalies"] == {"S2"}
 
 
-def test_Ô_full_before_Phiên_taken_then_put_back_is_charged():
+def test_Ô_full_before_Phiên_taken_then_put_back_is_not_charged():
     logic = make()
     logic.sensor_changed("S2", 1)
     logic.open(USER_B)
@@ -1067,7 +1068,7 @@ def test_Ô_full_before_Phiên_taken_then_put_back_is_charged():
     logic.sensor_changed("S2", 0)
     logic.sensor_changed("S2", 1)
 
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RWS)]
+    assert close(logic)["rows"] == [row("open", user=USER_B)]
 
 
 def test_no_Returned_without_scan_when_door_never_opened():
@@ -1121,13 +1122,14 @@ def test_firmware_reporting_only_the_lock_still_counts_from_Phiên_open():
     assert wait(logic, clock, 301) == ["door_alarm"]
 
 
-def test_restore_reads_the_previous_snapshot_key_for_Ô_empty_at_open():
+def test_restore_reads_a_snapshot_saved_by_the_previous_version():
     logic = make()
     logic.sensor_changed("S1", 0)
     logic.open(USER_B)
     logic.door_changed(True)
     saved = logic.snapshot()
-    saved["empty_at_open"] = saved.pop("mismatch_at_open")     # Phiên lưu bằng bản trước
+    del saved["slot_at_open"], saved["at_open"]
+    saved["empty_at_open"] = ["S1"]                             # Phiên lưu bằng bản trước
 
     restored = run_after_restart(saved, sensors=(("S1", 0), ("S2", 0)))
 
@@ -1138,39 +1140,46 @@ def test_restore_reads_the_previous_snapshot_key_for_Ô_empty_at_open():
 WRP = NG_WRONG_RETURN_POSITION
 
 
-def test_return_3_Ô_still_empty_is_wrong_return_position():
+def test_return_3_scanned_but_not_put_in_is_not_returned():
+    """Q45: quẹt trả mà không đặt vào tủ (số thiết bị đặt vào ít hơn số quẹt) -> chưa trả, không ghi dòng Trả."""
     logic = opened()
-    logic.device_scanned("TAG2")                                # quẹt trả, nhưng không đặt vào Ô S2
+    logic.device_scanned("TAG2")
 
     ended = close(logic)
+    assert ended["rows"] == [row("open")]
+    assert logic.device_scanned("TAG2").reason == "no_session"
+    assert ended["new_anomalies"] == set()                      # vẫn đang mượn, Ô trống: khớp
 
-    assert ended["rows"] == [row("return", "TAG2", "HS-02", ng=WRP)]
-    assert ended["errors"] == [WRP]
 
-
-def test_return_4_wrong_return_position_with_door_not_closed():
+def test_return_4_scanned_but_not_put_in_is_not_returned():
+    """Q45: quẹt trả mà không đặt vào tủ (số thiết bị đặt vào ít hơn số quẹt) -> chưa trả, không ghi dòng Trả."""
     clock = FakeClock()
     logic = opened(clock=clock)
     logic.device_scanned("TAG2")
     wait(logic, clock, 301)
 
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=f"{WRP}, {DNC}")]
+    assert close(logic)["rows"] == [row("open", ng=DNC)]
 
 
-def test_return_7_another_person_and_wrong_return_position():
+def test_return_7_scanned_but_not_put_in_is_not_returned():
+    """Q45: quẹt trả mà không đặt vào tủ (số thiết bị đặt vào ít hơn số quẹt) -> chưa trả, không ghi dòng Trả."""
     logic = opened(user=USER_B)
     logic.device_scanned("TAG2")
 
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=f"{RBAP}, {WRP}")]
+    ended = close(logic)
+    assert ended["rows"] == [row("open", user=USER_B)]
+    assert logic.device_scanned("TAG2").reason == "no_session"
+    assert ended["new_anomalies"] == set()                      # vẫn đang mượn, Ô trống: khớp
 
 
-def test_return_8_another_person_wrong_return_position_and_door_not_closed():
+def test_return_8_scanned_but_not_put_in_is_not_returned():
+    """Q45: quẹt trả mà không đặt vào tủ (số thiết bị đặt vào ít hơn số quẹt) -> chưa trả, không ghi dòng Trả."""
     clock = FakeClock()
     logic = opened(clock=clock, user=USER_B)
     logic.device_scanned("TAG2")
     wait(logic, clock, 301)
 
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=f"{RBAP}, {WRP}, {DNC}")]
+    assert close(logic)["rows"] == [row("open", user=USER_B, ng=DNC)]
 
 
 def test_return_put_in_its_own_Ô_has_no_error():
@@ -1205,42 +1214,52 @@ def test_returned_into_another_borrowed_device_Ô_is_only_wrong_return_position(
     assert ended["errors"] == [WRP]
 
 
-def test_two_wrong_returns_and_two_full_Ô_are_recorded_as_measured():
+def test_next_device_cannot_be_scanned_until_the_returned_one_is_put_in():
+    clock = FakeClock()
+    logic = many_borrowed(clock)
+    logic.device_scanned("TAG2")                                # ô S2 sáng cam
+    clock.advance(10)
+
+    assert logic.device_scanned("TAG4").reason == "put_other_first"
+    logic.sensor_changed("S2", 1)                               # đặt TAG2 vào đúng ô
+    assert logic.device_scanned("TAG4").action == RETURN
+
+
+def test_wrong_Ô_while_guided_keeps_waiting_and_is_wrong_return_position():
     clock = FakeClock()
     logic = many_borrowed(clock)
     logic.device_scanned("TAG2")
+    logic.sensor_changed("S5", 1)                               # đặt nhầm vào ô S5 -> ô S5 lệch (tím)
+
+    assert logic.awaiting_put == {"TAG2"}                        # ô S2 vẫn cam
+    assert logic.pending == {"S5": RETURN}
     clock.advance(10)
-    logic.device_scanned("TAG4")
-    logic.sensor_changed("S5", 1)
-    logic.sensor_changed("S6", 1)
-
-    rows = close(logic)["rows"]
-
-    assert [(r["tag"], r["kind"], r["ng_name"]) for r in rows] == [
-        ("TAG2", "return", WRP), ("TAG4", "return", WRP), ("TAG5", "return", RWS), ("TAG6", "return", RWS)]
+    assert logic.device_scanned("TAG4").reason == "put_other_first"
+    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=WRP)]   # ô S5 không sinh Returned without scan
 
 
-def test_one_wrong_return_and_two_full_Ô_are_recorded_as_measured():
+def test_one_wrong_return_and_two_full_Ô_is_wrong_position_and_no_guess_for_the_Ô():
     logic = many_borrowed()
     logic.device_scanned("TAG2")
     logic.sensor_changed("S5", 1)
     logic.sensor_changed("S6", 1)
 
-    rows = close(logic)["rows"]
+    ended = close(logic)
 
-    assert [(r["tag"], r["ng_name"]) for r in rows] == [("TAG2", WRP), ("TAG5", RWS), ("TAG6", RWS)]
+    assert [(r["tag"], r["ng_name"]) for r in ended["rows"]] == [("TAG2", WRP)]
+    assert ended["new_anomalies"] == {"S2", "S5", "S6"}         # không biết ô nào có TAG2: để PIC kiểm tra
 
 
-def test_returned_then_borrowed_again_is_not_wrong_return_position():
+def test_returned_then_borrowed_again_in_the_same_Phiên_records_nothing():
     clock = FakeClock()
     logic = opened(clock=clock)
     logic.device_scanned("TAG2")                                # trả
     logic.sensor_changed("S2", 1)                               # đặt vào Ô
     clock.advance(10)
     logic.sensor_changed("S2", 0)                               # lấy ra
-    logic.device_scanned("TAG2")                                # rồi mượn lại (Ô trống là đúng)
+    logic.device_scanned("TAG2")                                # rồi mượn lại
 
-    assert [(r["kind"], r["ng_name"]) for r in close(logic)["rows"]] == [("return", ""), ("borrow", "")]
+    assert close(logic)["rows"] == [row("open")]                # trước / sau: vẫn đang mượn
 
 
 def test_rescan_after_return_before_putting_it_in_is_not_a_borrow():
@@ -1277,11 +1296,11 @@ def test_no_wrong_return_position_when_Ô_reading_is_lost():
     assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
 
 
-def test_returned_into_an_available_device_Ô_is_only_wrong_return_position():
+def test_returned_into_an_available_device_Ô_cannot_be_told_and_is_not_returned():
     logic = opened()
     logic.device_scanned("TAG2")                                # TAG2 đặt vào Ô S1 (đã có TAG1) -> Ô S2 trống
 
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=WRP)]
+    assert close(logic)["rows"] == [row("open")]
 
 
 # ---------------------------------------------------------------- Trả: chờ đặt vào Ô
@@ -1304,5 +1323,27 @@ def test_return_scanned_with_device_already_in_its_Ô_does_not_wait():
 def test_waiting_for_Ô_ends_with_the_Phiên():
     logic = opened()
     logic.device_scanned("TAG2")
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02", ng=NG_WRONG_RETURN_POSITION)]
+    assert close(logic)["rows"] == [row("open")]
     assert logic.awaiting_put == set()
+
+
+# ---------------------------------------------------------------- thiết bị đã quẹt vẫn được theo dõi Ô
+def test_borrow_scanned_then_put_back_records_nothing():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+    logic.device_scanned("TAG1")                                # mượn
+    logic.sensor_changed("S1", 1)                               # đổi ý, đặt lại
+
+    assert logic.pending == {}                                   # không phải ô lệch
+    ended = close(logic)
+    assert ended["rows"] == [row("open")]
+    assert ended["new_anomalies"] == set()                      # vẫn sẵn sàng, Ô có vật: khớp
+
+
+def test_returned_put_in_then_taken_out_again_is_not_returned():
+    logic = opened()
+    logic.device_scanned("TAG2")
+    logic.sensor_changed("S2", 1)                               # đặt đúng ô
+    logic.sensor_changed("S2", 0)                               # rồi lại lấy ra, không quẹt
+
+    assert close(logic)["rows"] == [row("open")]                # thiết bị vẫn ở ngoài: vẫn đang mượn

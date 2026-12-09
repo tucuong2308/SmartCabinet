@@ -23,21 +23,19 @@ ACTION_LABEL = {ACTION_BORROW: "MƯỢN", ACTION_RETURN: "TRẢ"}
 # Trạng thái hiển thị của 1 ô. Thứ tự ưu tiên (cao -> thấp): taken/placed > anomaly > borrowed/available
 CELL_AVAILABLE = "available"
 CELL_BORROWED = "borrowed"
-CELL_TAKEN = "taken"            # trong phiên: thiết bị "available" đã bị LẤY ra -> chờ quét để MƯỢN
-CELL_PLACED = "placed"          # trong phiên: thiết bị "borrowed" đã được ĐẶT vào -> chờ quét để TRẢ
-CELL_RETURNING = "returning"    # trong phiên: đã quẹt TRẢ, Ô chưa báo có thiết bị -> chờ đặt vào
-CELL_ANOMALY = "anomaly"        # ngoài phiên: cảm biến lệch với DB
+CELL_GUIDE = "guide"            # trong phiên: vừa quẹt TRẢ -> ô cam hướng dẫn đặt thiết bị vào đây
+CELL_MISMATCH = "mismatch"      # trong phiên: ô không khớp dữ liệu (lấy / đặt mà chưa quẹt, đặt nhầm) -> tím nhấp nháy
+CELL_ANOMALY = "anomaly"        # ngoài phiên: ô không khớp dữ liệu -> tím
 
 # state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
 CELL_STYLES = {
     CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "blink": False, "legend": "Available"},
     CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Đang mượn"},
-    CELL_TAKEN:      {"colors": CELL_TAKEN_COLORS, "blink": True, "legend": "Đã lấy - quét"},
-    CELL_PLACED:     {"colors": CELL_PLACED_COLORS, "blink": True, "legend": "Đã đặt - quét"},
-    CELL_RETURNING:  {"colors": CELL_RETURNING_COLORS, "blink": True, "legend": "Đã trả - đặt vào ô"},
-    CELL_ANOMALY:    {"colors": CELL_ANOMALY_COLORS, "blink": False, "legend": "NG"},
+    CELL_GUIDE:      {"colors": CELL_GUIDE_COLORS, "blink": True, "legend": "Đặt vào ô này"},
+    CELL_MISMATCH:   {"colors": CELL_MISMATCH_COLORS, "blink": True, "legend": "Không khớp dữ liệu"},
+    CELL_ANOMALY:    {"colors": CELL_MISMATCH_COLORS, "blink": False, "legend": "Không khớp dữ liệu"},
 }
-LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_TAKEN, CELL_PLACED, CELL_RETURNING, CELL_ANOMALY)
+LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_GUIDE, CELL_MISMATCH)
 
 HEADER_HEIGHT = 58
 FOOTER_HEIGHT = 22
@@ -570,7 +568,7 @@ class SmartCabinetApp:
                 storage.audit("PENDING_TIMEOUT", cabinet=self.selected_cabinet,
                               user=self.current_user, pending=self.pending)
             self._show_banner(
-                f"🚨 Ô [{self._pending_text()}] đang MÀU ĐỎ!\nHãy quẹt thiết bị trước khi đóng cửa, nếu không sẽ bị ghi lỗi.",
+                f"🚨 Ô [{self._pending_text()}] đang MÀU TÍM!\nHãy quẹt thiết bị trước khi đóng cửa, nếu không sẽ bị ghi lỗi.",
                 PENDING_BG, 3500)
             self._reset_session_timer(PENDING_REMIND_MS)
             return
@@ -642,7 +640,12 @@ class SmartCabinetApp:
                           user=(ended["user"] or {}).get("code"),
                           rows=[(r["kind"], r["control_no"]) for r in rows])
             self.outbox.add(rows)   # lưu file trước, rồi mới gửi
-            self.items_data = self._with_unsent_rows(self.items_data)   # áp cả dòng sinh lúc kết thúc lên lưới
+            # Lưới theo kết quả đã chốt (trước / sau): lượt quẹt không thành dòng (VD quẹt mượn rồi đặt lại) bị bỏ
+            for item in self.items_data:
+                dev = self.session.device(item.get("id"))
+                if dev is not None:
+                    item["status"] = dev["status"]
+                    item.setdefault("raw_data", {})["LENDING_Requester"] = dev.get("borrower")
             self._flush_outbox()
             user = ended["user"] or {}
             self._last_phien_errors = (f"{user.get('code', '')} - {user.get('name', '')}", ended["errors"]) \
@@ -754,6 +757,14 @@ class SmartCabinetApp:
         self.workflow_state = self.STATE_SCAN_CARD
         self._begin_session(user)
         self._show_banner(f"🔄 Đã mở Phiên mới, thêm {_door_limit_minutes()} phút.", BORROW_BTN_BG, 2200)
+
+    def _awaiting_put_item(self):
+        """Thiết bị vừa quẹt trả đang chờ đặt vào ô (ô cam), hoặc None."""
+        for tag in self.session.awaiting_put:
+            card = self.cards.get(tag)
+            if card:
+                return card["data"]
+        return None
 
     def _remember_employee_name(self, code, name):
         """Nhớ tên của mã NV (để danh sách đang mượn hiện tên khi server không trả tên)."""
@@ -992,7 +1003,7 @@ class SmartCabinetApp:
         if action == ACTION_BORROW:
             self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}", RETURN_BTN_BG, 2200)
         else:
-            where = f" vào ô {item['sensor']}" if item.get("sensor") else ""
+            where = f" vào ô {item['sensor']} (ô MÀU CAM)" if item.get("sensor") else ""
             self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.",
                               RETURN_BTN_BG, 2500)
         if self.session.late_scan:
@@ -1007,6 +1018,10 @@ class SmartCabinetApp:
                               f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "put_other_first":
+            waiting = self._awaiting_put_item() or {}
+            self._show_banner(f"⚠️ Hãy đặt [{display_name(waiting.get('name', 'N/A'))}] vào ô {waiting.get('sensor', '')} (ô MÀU CAM)\n"
+                              f"trước rồi mới quẹt thiết bị khác.", NOTICE_TITLE_FG, 3000)
         elif decision.reason == "door_closed":
             self._show_banner(f"⚠️ Cửa đã đóng: chỉ quẹt bù thiết bị ĐÃ LẤY ra.\n"
                               f"[{device.get('name', 'N/A')}] - muốn trả hãy quẹt thẻ mở tủ lại.", NOTICE_TITLE_FG, 3000)
@@ -1222,7 +1237,8 @@ class SmartCabinetApp:
         if alert:
             instruction = f"Ô [{self._pending_text()}] ĐANG CHỜ QUẸT THIẾT BỊ!"
         else:
-            instruction = "MƯỢN: lấy thiết bị ra rồi quẹt thiết bị.  TRẢ: quẹt thiết bị rồi đặt vào đúng ô."
+            instruction = ("MƯỢN: lấy thiết bị ra rồi quẹt thiết bị.  TRẢ: quẹt thiết bị, đặt vào ô MÀU CAM "
+                           "rồi mới quẹt thiết bị tiếp theo.")
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
 
@@ -1261,13 +1277,10 @@ class SmartCabinetApp:
     def _cell_state(self, item):
         """Một hàm duy nhất quyết định trạng thái hiển thị của ô (thứ tự ưu tiên xem CELL_STYLES)."""
         sensor = item.get("sensor", "")
-        action = self.pending.get(sensor) if sensor else None
-        if action == ACTION_BORROW:
-            return CELL_TAKEN
-        if action == ACTION_RETURN:
-            return CELL_PLACED
         if item.get("id") in self.session.awaiting_put:
-            return CELL_RETURNING
+            return CELL_GUIDE
+        if sensor and sensor in self.pending:
+            return CELL_MISMATCH
         if sensor and sensor in self.anomalies:
             return CELL_ANOMALY
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
@@ -1589,12 +1602,12 @@ class SmartCabinetApp:
                                             bg=CARD_BG, fg=ACCENT_BLUE)
         self.lbl_layout_subtitle.pack(anchor="w")
 
-        # Chú thích đủ 6 trạng thái (lấy thẳng từ CELL_STYLES -> luôn khớp màu ô), 2 hàng x 3
+        # Chú thích các trạng thái (lấy thẳng từ CELL_STYLES -> luôn khớp màu ô), 2 hàng x 2
         legend = tk.Frame(head, bg=CARD_BG)
         legend.pack(side=tk.RIGHT)
         for i, state in enumerate(LEGEND_ORDER):
             style = CELL_STYLES[state]
-            r, c = divmod(i, 3)
+            r, c = divmod(i, 2)
             self._legend_item(legend, style["colors"][0], style["colors"][1], style["legend"]).grid(
                 row=r, column=c, sticky="w", padx=(10, 0), pady=1)
 

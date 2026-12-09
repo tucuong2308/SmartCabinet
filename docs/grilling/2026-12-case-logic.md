@@ -293,3 +293,21 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
   - Vẫn dùng được khi cửa mở: **chính người của phiên** quẹt lại (gia hạn / phiên mới khi quá 5', Q21, Q25) và **thẻ admin** giải phóng ô đỏ.
   - Người khác vẫn nhận tủ được khi phiên còn mở mà cửa **đã đóng**: đang chờ quẹt bù (Q43), hoặc đã mở khóa mà cửa chưa mở.
   - Hệ quả: người khác không còn "cứu" được phiên trước khỏi `Door not closed`; cửa mở quá 5' thì người của phiên bị lỗi cửa.
+
+### Q45 — Ghi lịch sử theo trước / sau Phiên; trả có hướng dẫn ô cam (2026-12-09)
+- Bối cảnh: lịch sử ghi theo từng lượt quẹt + từng lần Ô đổi. Tủ là thiết bị IoT: cảm biến nhiễu, người dùng lấy ra đặt vào nhiều lần, nên cách "bấm nút" ghi sai (VD quẹt mượn rồi đặt lại vẫn ghi Mượn; trả, đặt vào rồi lấy ra lại ghi Wrong return position).
+- Trả lời:
+  - Ghi theo **trước / sau** của Phiên: khi Phiên kết thúc mới tính.
+  - Trả: **quẹt RFID trước**, ô của thiết bị sáng **màu cam** để hướng dẫn; đặt xong mới quẹt thiết bị tiếp theo. Chỉ áp dụng cho Trả; Mượn vẫn lấy ra rồi quẹt (tem gắn trên thiết bị).
+  - Ô không khớp dữ liệu → **màu tím**.
+  - Quẹt trả mà Ô của thiết bị trống lúc kết thúc: số thiết bị đặt vào **≥** số quẹt → sai vị trí; **<** → chưa trả.
+- **Chốt:**
+  - Lượt quẹt chỉ ghi nhận thiết bị có được quẹt hay không. Khi Phiên kết thúc, với mỗi thiết bị có Cảm biến ô, so trạng thái DB lúc mở Phiên với Ô lúc kết thúc:
+    - sẵn sàng, Ô kết thúc trống: có quẹt → Mượn; không quẹt mà Ô lúc mở có vật → Mượn + `Taken without scan`;
+    - đang mượn, Ô kết thúc có vật: có quẹt → Trả; không quẹt mà Ô lúc mở trống → Trả + `Returned without scan`;
+    - Ô như lúc mở → **không ghi gì** (lấy ra đặt lại, quẹt mượn rồi đặt lại, trả rồi mượn lại trong cùng Phiên, nhiễu);
+    - đang mượn, có quẹt trả mà Ô của nó kết thúc trống: n thiết bị như vậy, m Ô của thiết bị đang mượn bị lấp mà không quẹt. m ≥ n → Trả + `Wrong return position`; m < n → **chưa trả** (không ghi dòng Trả, thiết bị vẫn đứng tên người mượn). Khi n > 0, các Ô bị lấp không ghi `Returned without scan` (không biết ô nào chứa thiết bị nào) mà để tím cho PIC kiểm tra.
+  - Ô lúc mở đã lệch DB thì không quy lỗi cho người của Phiên. Dòng có quẹt giữ giờ / người / `Returned by another person` của lượt quẹt.
+  - Hệ quả với sheet: Trả 3, 4, 7, 8 (quẹt trả mà không đặt vào) thành **chưa trả** — chỉ còn dòng mở tủ (kèm `Door not closed` nếu có), không còn dòng Trả + `Wrong return position`.
+  - Màu ô: xanh lá = sẵn sàng, xám = đang mượn, **cam** = vừa quẹt trả, đặt vào ô này, **tím** = không khớp dữ liệu (trong Phiên nhấp nháy). Màn hình chỉ hướng dẫn đặt vào ô cam; **không báo "đặt nhầm"**: ô tím chỉ nghĩa là dữ liệu không khớp, cần PIC kiểm tra (chưa chắc do đặt nhầm). Chưa đặt vào ô cam thì không quẹt được thiết bị khác.
+  - Giới hạn cảm biến (chỉ biết có vật hay không): đặt thiết bị khác vào ô của thiết bị vừa trả, hoặc tráo ô hai thiết bị, không phát hiện được; mượn X rồi đặt thiết bị khác vào ô X thì X được coi như vẫn trong tủ.

@@ -26,3 +26,7 @@ Bảng lịch sử là nhật ký thao tác: mỗi lần Mượn, mỗi lần Tr
 - Phải sửa server: endpoint Trả thêm dòng mới thay vì đóng dòng cũ; các endpoint nhận thêm `NGName`; thêm cách ghi dòng Phiên không lấy thiết bị.
 - Báo cáo hoặc truy vấn ghép cặp mượn–trả phải ghép theo `controlNo` và thời gian, không còn nằm trên một dòng.
 - Bảng có hai kiểu dòng (cũ và mới) cùng tồn tại.
+
+## Bổ sung 2026-12-09 (Q45)
+
+Dòng lịch sử của một Phiên được **chốt theo trước / sau** khi Phiên kết thúc (trạng thái DB lúc mở Phiên so với Cảm biến ô lúc kết thúc), không theo từng lượt quẹt hay từng lần Ô đổi. Mỗi thiết bị có nhiều nhất một dòng mỗi Phiên; mượn rồi trả lại (hoặc ngược lại) trong cùng Phiên không sinh dòng. Mọi điều khác của quyết định này giữ nguyên.

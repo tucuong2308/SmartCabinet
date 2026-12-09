@@ -125,16 +125,22 @@ CASES = {
     "Trả 0": ([("open", A), ("lock_released",)], []),
     "Trả 1": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), ("close",)], [ret()]),
     "Trả 2": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), LATE, ("close",)], [ret(ng=DNC)]),
-    "Trả 3": ([("open", A), ("door_open",), ("scan", "TAG2"), ("close",)], [ret(ng=WRP)]),
-    "Trả 4": ([("open", A), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [ret(ng=f"{WRP}, {DNC}")]),
+    # Trả 3/4/7/8 (Q45): quẹt trả mà không đặt vào tủ -> chưa trả (sheet gốc: Trả + Wrong return position)
+    "Trả 3": ([("open", A), ("door_open",), ("scan", "TAG2"), ("close",)], [opened_row(A)]),
+    "Trả 4": ([("open", A), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [opened_row(A, DNC)]),
     "Trả 5": ([("open", B), ("door_open",), ("scan", "TAG2"), ("put", "S2"), ("close",)], [ret(B, RBAP)]),
     "Trả 6": ([("open", B), ("door_open",), ("scan", "TAG2"), ("put", "S2"), LATE, ("close",)],
               [ret(B, f"{RBAP}, {DNC}")]),
-    "Trả 7": ([("open", B), ("door_open",), ("scan", "TAG2"), ("close",)], [ret(B, f"{RBAP}, {WRP}")]),
-    "Trả 8": ([("open", B), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [ret(B, f"{RBAP}, {WRP}, {DNC}")]),
-    "Trả 3 – đặt nhầm vào Ô của thiết bị đang mượn khác": (
+    "Trả 7": ([("open", B), ("door_open",), ("scan", "TAG2"), ("close",)], [opened_row(B)]),
+    "Trả 8": ([("open", B), ("door_open",), ("scan", "TAG2"), LATE, ("close",)], [opened_row(B, DNC)]),
+    "Trả – đặt nhầm vào Ô của thiết bị đang mượn khác": (
         [("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S3"), ("close",)], [ret(ng=WRP)]),
     "flow – trả không quẹt": ([("open", A), ("door_open",), ("put", "S2"), ("close",)], [ret(ng=RWS)]),
+    "flow – lấy ra rồi đặt lại, không quẹt (nhiễu / đổi ý)": (
+        [("open", A), ("door_open",), ("take", "S1"), ("put", "S1"), ("take", "S1"), ("put", "S1"), ("close",)],
+        [opened_row(A)]),
+    "flow – quẹt mượn rồi đặt lại": (
+        [("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("put", "S1"), ("close",)], [opened_row(A)]),
     "flow – quẹt mượn khi chưa lấy": (
         [("open", A), ("door_open",), ("scan_rejected", "TAG1", "take_out_first"), ("close",)], [opened_row(A)]),
 }
