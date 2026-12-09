@@ -133,9 +133,6 @@ class SessionLogic:
         self._mismatch_at_open = set(mismatch_at_open)
         self._unread_at_open = set(unread_at_open)   # Ô chưa có tín hiệu lúc mở Phiên: tín hiệu đầu tiên là gốc
         self._pending_reminded = False
-        # Tem vừa quẹt trả mà Ô của nó chưa báo "có vật": quẹt lại lúc này là đầu đọc bắt lại Tem khi đang đem
-        # thiết bị đi đặt, không phải Mượn
-        self._awaiting_put = set()
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
     @property
@@ -204,10 +201,6 @@ class SessionLogic:
                 self._mismatch_at_open.add(sensor)
         elif old is not None and old != value:
             self._mismatch_at_open.discard(sensor)   # Ô đổi trạng thái trong Phiên: có người thao tác
-        if value == 1:
-            dev = self._by_sensor.get(sensor)
-            if dev is not None:
-                self._awaiting_put.discard(dev["id"])   # đã đặt vào Ô
         self._apply_sensor(sensor)
         return self._anomalies - before
 
@@ -491,10 +484,6 @@ class SessionLogic:
                           door_not_closed=bool(state.get("door_not_closed")),
                           mismatch_at_open=[x for x in state.get("mismatch_at_open", state.get("empty_at_open")) or []
                                             if isinstance(x, str)])
-        last_kind = {r.get("tag"): r["kind"] for r in self._rows}
-        self._awaiting_put = {tag for tag, kind in last_kind.items()
-                              if kind == ROW_RETURN and tag in self._by_tag
-                              and self._sensors.get(self._by_tag[tag]["sensor"]) != 1}
         for dev in self._by_tag.values():
             dev["status"] = status_after(self._rows, dev["id"], dev["status"])
             dev["borrower"] = borrower_after(self._rows, dev["id"], dev.get("borrower"))
@@ -505,8 +494,7 @@ class SessionLogic:
     def device_scanned(self, tag):
         """
         Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc).
-        Lý do từ chối: no_session, unknown_tag, no_sensor, repeat_read, put_first, sensor_unknown, take_out_first.
-          put_first: vừa quẹt trả mà chưa đặt vào Ô -> không tính là Mượn lại.
+        Lý do từ chối: no_session, unknown_tag, no_sensor, repeat_read, sensor_unknown, take_out_first.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
@@ -523,8 +511,6 @@ class SessionLogic:
             return ScanDecision(False, "repeat_read", device=dict(dev))
 
         action = BORROW if dev["status"] == "available" else RETURN
-        if action == BORROW and tag in self._awaiting_put:
-            return ScanDecision(False, "put_first", device=dict(dev))
         if action == BORROW:
             value = self._sensors.get(dev["sensor"])
             if value is None:
@@ -542,7 +528,5 @@ class SessionLogic:
             other = bool(borrower) and borrower != _norm(self._user.get("code"))
             self._rows.append(self._device_row(ROW_RETURN, dev, NG_RETURNED_BY_ANOTHER_PERSON if other else ""))
             self._mark_returned(dev)
-            if self._sensors.get(dev["sensor"]) != 1:
-                self._awaiting_put.add(tag)
         self._apply_sensor(dev["sensor"])
         return ScanDecision(True, action=action, device=dict(dev))

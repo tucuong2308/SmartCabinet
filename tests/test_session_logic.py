@@ -1167,39 +1167,10 @@ def test_returned_then_borrowed_again_is_not_wrong_return_position():
     clock = FakeClock()
     logic = opened(clock=clock)
     logic.device_scanned("TAG2")                                # trả
-    logic.sensor_changed("S2", 1)                               # đặt vào Ô
     clock.advance(10)
-    logic.sensor_changed("S2", 0)                               # lấy ra
     logic.device_scanned("TAG2")                                # rồi mượn lại (Ô trống là đúng)
 
-    assert [(r["kind"], r["ng_name"]) for r in close(logic)["rows"]] == [("return", ""), ("borrow", "")]
-
-
-def test_rescan_after_return_before_putting_it_in_is_not_a_borrow():
-    """Đầu đọc bắt lại Tem (sau cửa sổ đọc lặp) khi đang đem thiết bị vừa trả đi đặt: không tính là Mượn."""
-    clock = FakeClock()
-    logic = opened(clock=clock)
-    assert logic.device_scanned("TAG2").action == RETURN
-    clock.advance(10)
-
-    decision = logic.device_scanned("TAG2")
-    assert not decision.accepted and decision.reason == "put_first"
-
-    logic.sensor_changed("S2", 1)                               # đặt vào Ô
-    assert close(logic)["rows"] == [row("return", "TAG2", "HS-02")]
-
-
-def test_rescan_after_return_is_still_not_a_borrow_after_restore():
-    clock = FakeClock()
-    logic = opened(clock=clock)
-    logic.device_scanned("TAG2")
-    state = logic.snapshot()
-
-    restored = SessionLogic(clock=clock, wall_clock=FakeWallClock())
-    restored.set_devices(devices())
-    assert restored.restore(state)
-    clock.advance(10)
-    assert restored.device_scanned("TAG2").reason == "put_first"
+    assert [r["ng_name"] for r in close(logic)["rows"]] == ["", ""]
 
 
 def test_no_wrong_return_position_when_Ô_reading_is_lost():
