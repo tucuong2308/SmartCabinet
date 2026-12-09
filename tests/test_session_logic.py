@@ -378,11 +378,12 @@ def test_lock_released_without_door_opening_ends_Phiên_without_rows():
     assert logic.end("door_not_opened")["rows"] == []
 
 
-def test_unlock_timeout_with_old_firmware_keeps_Phiên():
+def test_unlock_timeout_without_door_opening_ends_Phiên():
     logic = make()
-    logic.open(USER_A)
+    logic.open(USER_A)                                          # Pi hết giờ chờ trước khi nhận RELAY=OFF
 
-    assert logic.unlock_timed_out() is None
+    assert logic.unlock_timed_out() == "end"
+    assert logic.end("door_not_opened")["rows"] == []
 
 
 def test_unlock_timeout_after_door_opened_keeps_Phiên():
@@ -972,24 +973,14 @@ def test_return_by_another_person_survives_restart():
     assert close(restored)["rows"] == [row("return", "TAG2", "HS-02", user=USER_B, ng=RBAP)]
 
 
-# ---------------------------------------------------------------- firmware cũ (không báo cửa mở)
-def test_old_firmware_counts_5_minutes_from_Phiên_open():
+# ---------------------------------------------------------------- mốc 5 phút tính từ lúc cửa mở
+def test_5_minutes_do_not_run_before_the_door_opens():
     clock = FakeClock()
     logic = make(clock=clock)
-    logic.open(USER_A)                                          # không có tín hiệu cửa mở
+    logic.open(USER_A)                                          # khóa mở, cửa chưa mở
 
-    assert wait(logic, clock, 299) == []
-    assert wait(logic, clock, 2) == ["door_alarm"]
-    assert close(logic)["rows"] == [row("open", ng=DNC)]
-
-
-def test_old_firmware_closing_in_time_has_no_error():
-    clock = FakeClock()
-    logic = make(clock=clock)
-    logic.open(USER_A)
-    wait(logic, clock, 200)
-
-    assert close(logic)["rows"] == [row("open")]
+    assert wait(logic, clock, 400) == []
+    assert not logic.door_not_closed
 
 
 def test_door_open_signal_restarts_the_5_minutes_from_the_door():
@@ -997,20 +988,10 @@ def test_door_open_signal_restarts_the_5_minutes_from_the_door():
     logic = make(clock=clock)
     logic.open(USER_A)
     wait(logic, clock, 100)
-    logic.door_changed(True)                                    # firmware mới: mốc tính từ lúc cửa mở
+    logic.door_changed(True)                                    # mốc tính từ lúc cửa mở
 
     assert wait(logic, clock, 299) == []
     assert wait(logic, clock, 2) == ["door_alarm"]
-
-
-def test_old_firmware_restored_Phiên_gets_the_5_minutes_again():
-    clock = FakeClock()
-    logic = make(clock=clock)
-    logic.open(USER_A)
-
-    restored = SessionLogic(clock=clock, wall_clock=FakeWallClock())
-    assert restored.restore(json.loads(json.dumps(logic.snapshot())))
-    assert wait(restored, clock, 301) == ["door_alarm"]
 
 
 # ---------------------------------------------------------------- Returned without scan (trả không quẹt)
@@ -1100,26 +1081,6 @@ def test_Ô_without_reading_at_open_then_changed_in_Phiên_is_charged():
     logic.sensor_changed("S1", 0)                               # lấy ra trong Phiên
 
     assert close(logic)["rows"] == [row("borrow", "TAG1", "HS-01", user=USER_B, ng=TWS)]
-
-
-def test_late_door_open_signal_clears_the_old_firmware_alarm():
-    clock = FakeClock()
-    logic = make(clock=clock)
-    logic.open(USER_A)
-    wait(logic, clock, 301)                                     # mốc dự phòng (từ lúc mở Phiên) đã qua
-    logic.door_changed(True)                                    # tín hiệu cửa mở mới tới: tính lại từ đây
-
-    assert not logic.door_not_closed
-    assert close(logic)["rows"] == [row("open")]
-
-
-def test_firmware_reporting_only_the_lock_still_counts_from_Phiên_open():
-    clock = FakeClock()
-    logic = make(clock=clock)
-    logic.relay_changed(True)                                   # báo RELAY nhưng không báo cửa mở
-    logic.open(USER_A)
-
-    assert wait(logic, clock, 301) == ["door_alarm"]
 
 
 def test_restore_reads_a_snapshot_saved_by_the_previous_version():

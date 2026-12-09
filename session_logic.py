@@ -97,7 +97,7 @@ class SessionLogic:
       - Thiết bị ảo (không có Cảm biến ô) nằm ngoài phạm vi: lượt quẹt bị từ chối ("no_sensor").
       - Ô lệch DB (so với trạng thái lúc mở Phiên), thiết bị chưa quẹt: trong Phiên là ô chờ quẹt (pending, tím);
         ngoài Phiên là "anomaly" (tím).
-      - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên (firmware cũ không báo cửa mở: từ lúc mở Phiên). Qua mốc mà cửa còn mở: Phiên bị NG
+      - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên. Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
       - Cửa đóng mà còn Ô "Đã lấy" chưa quẹt (Ô người của Phiên lấy): Phiên chờ quẹt bù tối đa late_scan_s (3 phút),
         chỉ quẹt được thiết bị của các Ô đó. Quẹt hết -> kết thúc không lỗi; hết giờ hoặc người khác Quẹt thẻ ->
@@ -124,8 +124,6 @@ class SessionLogic:
         self._by_sensor = {}        # Ô -> thiết bị
         self._sensors = {}          # Ô -> 0/1 (đã lọc nhiễu; 1 = có vật)
         self._anomalies = set()     # Ô lệch DB khi chưa có Phiên
-        self._fw_reports_door = False   # firmware có báo trạng thái cửa / relay không
-        self._door_open_seen = False    # đã từng nhận tín hiệu cửa mở (không có: mốc tính từ lúc mở Phiên)
         self._relay_on = None           # khóa đang hút (True) / đã nhả (False) / chưa biết (None)
         self._door_is_open = False      # cửa đang mở (theo tín hiệu cuối cùng)
         self._recent_tx = {}        # Tem -> giờ (clock) lượt quẹt được chấp nhận, để bỏ qua đọc lặp
@@ -138,8 +136,7 @@ class SessionLogic:
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
         self._door_deadline = None
-        if user and (door_opened or not self._door_open_seen):
-            # Firmware cũ không báo cửa mở: tính mốc từ lúc mở Phiên; có tín hiệu cửa mở thì tính lại từ đó
+        if user and door_opened:
             self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
         self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)
@@ -509,16 +506,12 @@ class SessionLogic:
                        (chỉ quẹt được thiết bị của các Ô đó; người khác Quẹt thẻ thì chốt lỗi ngay)
           end        : cửa đóng -> kết thúc Phiên
         """
-        if is_open:
-            self._fw_reports_door = True
-            self._door_open_seen = True
         self._door_is_open = is_open
         if not self.in_session:
             return "no_session"
         if is_open:
             if not self._door_opened:
                 self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
-                self._door_ng_at = None         # lỗi theo mốc dự phòng (từ lúc mở Phiên) không còn đúng
             if self._late_closed_at is not None:
                 # mở lại khi đang chờ quẹt bù: thời gian cửa đóng không tính vào mốc 5 phút
                 if self._door_deadline is not None:
@@ -526,7 +519,7 @@ class SessionLogic:
                 self._late_closed_at = self._late_deadline = None
             self._door_opened = True
             return "opened"
-        if self._fw_reports_door and not self._door_opened:
+        if not self._door_opened:
             return "ignored"
         if self.late_scan:
             return "ignored"
@@ -538,7 +531,6 @@ class SessionLogic:
 
     def relay_changed(self, is_on):
         """Khóa nhả (relay tắt) mà cửa chưa mở trong Phiên -> xử lý như hết giờ mở khóa."""
-        self._fw_reports_door = True
         self._relay_on = is_on
         if is_on or not self.in_session or self._door_opened:
             return None
@@ -548,8 +540,6 @@ class SessionLogic:
         """Đã gửi lệnh mở khóa mà cửa không mở. "end" -> kết thúc Phiên ("door_not_opened")."""
         if not self.in_session or self._door_opened:
             return None
-        if not self._fw_reports_door:
-            return None   # firmware cũ không báo cửa mở -> không biết cửa đã mở hay chưa
         return "end"
 
     def finish_requested(self):
