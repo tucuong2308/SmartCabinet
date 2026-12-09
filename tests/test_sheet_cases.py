@@ -72,9 +72,21 @@ def run(steps):
             assert logic.card_swiped(args[0]["card_code"]) == "verify"
             ended(logic.end("other_card"))
             logic.open(args[0])
-        elif step == "close":
-            assert logic.door_changed(False) == "end"
-            ended(logic.end("door_closed"))
+        elif step == "close":                    # đóng cửa; còn Ô "Đã lấy" chưa quẹt: không ai quẹt bù trong 3 phút
+            decision = logic.door_changed(False)
+            if decision == "late_scan":
+                clock.t += logic.late_scan_s
+                assert logic.tick() == "late_timeout"
+                ended(logic.end("late_scan_timeout"))
+            else:
+                assert decision == "end"
+                ended(logic.end("door_closed"))
+        elif step == "close_then_scan":          # đóng cửa rồi quẹt bù thiết bị đã lấy
+            assert logic.door_changed(False) == "late_scan"
+            clock.t += 30
+            assert logic.device_scanned(args[0]).accepted
+            assert logic.tick() == "late_done"
+            ended(logic.end("late_scan_done"))
     return rows
 
 
@@ -99,6 +111,8 @@ CASES = {
                [borrow(ng=DNC)]),
     "Mượn 3": ([("open", A), ("door_open",), ("take", "S1"), ("close",)], [borrow(ng=TWS)]),
     "Mượn 4": ([("open", A), ("door_open",), ("take", "S1"), LATE, ("close",)], [borrow(ng=f"{TWS}, {DNC}")]),
+    "Mượn 3 – quẹt bù sau khi đóng cửa": (
+        [("open", A), ("door_open",), ("take", "S1"), ("close_then_scan", "TAG1")], [borrow()]),
     "Mượn 5": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("wait", 200), ("other_card", B),
                 ("close",)], [borrow(), opened_row(B)]),
     "Mượn 6": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), LATE, ("other_card", B),

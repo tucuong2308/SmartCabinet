@@ -193,7 +193,8 @@ class SmartCabinetApp:
 
         # --- Phiên ---
         self.session = SessionLogic(clock=time.monotonic, repeat_ignore_s=UHF_REPEAT_IGNORE_S,
-                                    admin_cards=ADMIN_CARD_CODES, door_limit_s=DOOR_NG_LIMIT_S)
+                                    admin_cards=ADMIN_CARD_CODES, door_limit_s=DOOR_NG_LIMIT_S,
+                                    late_scan_s=LATE_SCAN_S)
         self._last_phien_errors = None   # (người, [Kiểu lỗi]) của Phiên vừa kết thúc -> NOTICE tới Phiên sau
         self.workflow_state = self.STATE_SCAN_CARD   # màn chờ khi KHÔNG có Phiên
         # Dòng lịch sử của các Phiên đã kết thúc, chờ gửi lên server (lưu file, khôi phục khi khởi động lại)
@@ -557,6 +558,10 @@ class SmartCabinetApp:
             self._go_idle()
             return
 
+        if self.session.late_scan:   # ô NOTICE đang đếm ngược thời gian quẹt bù
+            self._reset_session_timer(PENDING_REMIND_MS)
+            return
+
         if decision in ("remind_pending_first", "remind_pending"):
             if decision == "remind_pending_first":
                 storage.audit("PENDING_TIMEOUT", cabinet=self.selected_cabinet,
@@ -584,13 +589,26 @@ class SmartCabinetApp:
         return items
 
     def _session_tick(self):
-        """Thời gian trôi qua: mốc 5 phút của Phiên."""
-        if self.session.tick() == "door_alarm":
+        """Thời gian trôi qua: mốc 5 phút của Phiên, thời gian quẹt bù sau khi đóng cửa."""
+        decision = self.session.tick()
+        if decision == "door_alarm":
             storage.audit("DOOR_NOT_CLOSED", cabinet=self.selected_cabinet, user=(self.current_user or {}).get("code"))
             self._persist_pending()
             self._cancel_banner()   # cảnh báo đỏ ưu tiên hơn mọi banner đang hiện
             self.render_action_panel()
+        elif not self._end_late_scan(decision) and self.session.late_scan:
+            self.render_action_panel()   # đếm ngược thời gian quẹt bù
         self.root.after(1000, self._session_tick)
+
+    def _end_late_scan(self, decision):
+        """Kết thúc Phiên đang chờ quẹt bù khi đã quẹt hết / hết giờ. Trả về True nếu đã kết thúc."""
+        if decision == "late_done":
+            self.end_session("late_scan_done")
+        elif decision == "late_timeout":
+            self.end_session("late_scan_timeout")
+        else:
+            return False
+        return True
 
     def _go_idle(self):
         self._cancel_session_timer()
@@ -907,6 +925,13 @@ class SmartCabinetApp:
                 self._door_alarm = True
                 self._cancel_banner()            # cảnh báo cửa ưu tiên hơn mọi banner đang hiện
                 self.render_action_panel()
+        elif decision == "late_scan":
+            # Còn Ô "Đã lấy" chưa quẹt: chờ quẹt bù, chưa kết thúc Phiên
+            storage.audit("DOOR_CLOSED_LATE_SCAN", cabinet=self.selected_cabinet,
+                          user=(self.current_user or {}).get("code"), pending=self.pending)
+            self._persist_pending()
+            self._cancel_banner()
+            self.render_action_panel()
         elif decision == "end":
             self.end_session("door_closed")
         # "ignored": "CLOSED" khi cửa chưa từng mở trong phiên = báo lại trạng thái/nhiễu
@@ -943,6 +968,8 @@ class SmartCabinetApp:
             where = f" vào ô {item['sensor']}" if item.get("sensor") else ""
             self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.",
                               RETURN_BTN_BG, 2500)
+        if self.session.late_scan:
+            self._end_late_scan(self.session.tick())   # quẹt bù hết các Ô "Đã lấy" -> kết thúc ngay
 
     def _show_scan_rejected(self, decision, uhf_id):
         device = decision.device or {}
@@ -953,6 +980,9 @@ class SmartCabinetApp:
                               f"Chưa mượn / trả được, vui lòng báo PIC.", WARN_BG, 3000)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "door_closed":
+            self._show_banner(f"⚠️ Cửa đã đóng: chỉ quẹt bù thiết bị ĐÃ LẤY ra.\n"
+                              f"[{device.get('name', 'N/A')}] - muốn trả hãy quẹt thẻ mở tủ lại.", NOTICE_TITLE_FG, 3000)
         elif decision.reason == "put_first":
             print(f"[UHF] Bỏ qua {uhf_id}: vừa quẹt trả, chưa đặt vào ô {device.get('sensor', '')}")
             self._show_banner(f"↩️ [{device.get('name', 'N/A')}] vừa được TRẢ.\n"
@@ -1136,6 +1166,9 @@ class SmartCabinetApp:
         self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
+        if self.session.late_scan:
+            self._render_late_scan()
+            return
         if self.session.door_not_closed:
             self._render_door_not_closed()
             return
@@ -1165,6 +1198,19 @@ class SmartCabinetApp:
             instruction = "MƯỢN: lấy thiết bị ra rồi quẹt thiết bị.  TRẢ: quẹt thiết bị rồi đặt vào đúng ô."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
+
+    def _render_late_scan(self):
+        """Cửa đã đóng mà còn Ô "Đã lấy" chưa quẹt: đếm ngược thời gian quẹt bù."""
+        bg = OVERDUE_ROW_BG
+        user = self.current_user or {}
+        body, _ = self._notice_frame(bg, ALERT_BORDER, OVERDUE_ROW_FG, STATUS_BAD, title="QUẸT BÙ")
+        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})",
+                 font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w").pack(fill=tk.X, pady=(0, 2))
+        left = self.session.late_scan_left_s
+        self.lbl_door_instruction = self._bullet(
+            body, f"Cửa đã đóng. Ô [{', '.join(self.session.taken_unscanned())}] đã lấy mà chưa quẹt!", bg, OVERDUE_ROW_FG, STATUS_BAD)
+        self._bullet(body, f"Quẹt thiết bị trong {left // 60}:{left % 60:02d}, nếu không sẽ ghi lỗi Taken without scan.",
+                     bg, OVERDUE_ROW_FG, STATUS_BAD)
 
     def _render_door_not_closed(self):
         """Cửa mở quá mốc trong Phiên: cảnh báo đỏ giữ tới khi Phiên kết thúc (Phiên vẫn thao tác được)."""

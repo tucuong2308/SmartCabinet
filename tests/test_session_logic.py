@@ -60,7 +60,13 @@ def opened(clock=None, user=USER_A, wall=None):
 
 
 def close(logic):
-    assert logic.door_changed(False) == "end"
+    """Đóng cửa; còn Ô "Đã lấy" chưa quẹt thì để hết thời gian quẹt bù (không ai quẹt)."""
+    decision = logic.door_changed(False)
+    if decision == "late_scan":
+        logic._clock.advance(logic.late_scan_s)
+        assert logic.tick() == "late_timeout"
+        return logic.end("late_scan_timeout")
+    assert decision == "end"
     return logic.end("door_closed")
 
 
@@ -227,11 +233,104 @@ def test_open_row_carries_the_time_the_cabinet_was_opened():
     assert close(logic)["rows"] == [row("open", user=USER_B, time="2026-12-08 08:03:00")]
 
 
-def test_door_close_with_red_Ô_still_ends_Phiên():
+def test_door_close_with_only_placed_red_Ô_ends_Phiên():
     logic = opened()
-    logic.sensor_changed("S1", 0)
+    logic.sensor_changed("S2", 1)                               # đặt vào mà không quẹt: không quẹt bù được
 
     assert logic.door_changed(False) == "end"
+
+
+# ---------------------------------------------------------------- quẹt bù sau khi đóng cửa (Ô "Đã lấy")
+def test_door_close_with_taken_Ô_waits_for_late_scan():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)                               # lấy ra, chưa quẹt
+
+    assert logic.door_changed(False) == "late_scan"
+    assert logic.late_scan and logic.late_scan_left_s == 180
+    clock.advance(179)
+    assert logic.tick() is None
+
+
+def test_late_scan_of_the_taken_device_is_a_borrow_without_error():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)
+    clock.advance(60)
+
+    decision = logic.device_scanned("TAG1")
+    assert decision.accepted and decision.action == BORROW
+    assert logic.tick() == "late_done"
+    assert logic.end("late_scan_done")["rows"] == [row("borrow", "TAG1", "HS-01")]
+
+
+def test_no_late_scan_within_3_minutes_is_taken_without_scan():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)
+    clock.advance(180)
+
+    assert logic.tick() == "late_timeout"
+    assert logic.end("late_scan_timeout")["rows"] == [row("borrow", "TAG1", "HS-01", ng=TWS)]
+
+
+def test_only_taken_devices_can_be_scanned_after_the_door_closed():
+    logic = opened()
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)
+
+    assert logic.device_scanned("TAG2").reason == "door_closed"   # trả thì phải mở cửa đặt vào Ô
+
+
+def test_other_card_during_late_scan_charges_the_taker_at_once():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)
+    clock.advance(30)
+
+    assert logic.card_swiped(USER_B["card_code"]) == "verify"
+    ended = logic.end("other_card")
+    assert ended["rows"] == [row("borrow", "TAG1", "HS-01", user=USER_A, ng=TWS)]   # lỗi của người đã lấy
+    logic.open(USER_B)
+    logic.door_changed(True)
+    assert logic.device_scanned("TAG1").action == RETURN           # người mới không bị quy gì
+
+
+def test_late_scan_does_not_charge_Ô_already_empty_at_open():
+    logic = make()
+    logic.sensor_changed("S1", 0)                               # người trước đã lấy
+    logic.open(USER_B)
+    logic.door_changed(True)
+
+    assert logic.door_changed(False) == "end"                   # không phải B lấy: không chờ, không ghi lỗi cho B
+
+
+def test_door_not_closed_is_judged_when_the_door_closed_not_after_late_scan():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    clock.advance(200)
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)                                   # đóng ở phút 3:20, trước mốc 5 phút
+    clock.advance(180)
+
+    assert logic.tick() == "late_timeout"
+    assert logic.end("late_scan_timeout")["rows"] == [row("borrow", "TAG1", "HS-01", ng=TWS)]
+
+
+def test_reopening_during_late_scan_continues_the_Phiên():
+    clock = FakeClock()
+    logic = opened(clock=clock)
+    logic.sensor_changed("S1", 0)
+    logic.door_changed(False)
+    clock.advance(60)
+
+    assert logic.door_changed(True) == "opened"
+    assert not logic.late_scan
+    clock.advance(260)                                          # 260 s mở + 60 s đóng: chưa tới 5 phút cửa mở
+    assert logic.tick() is None
 
 
 def test_closed_signal_before_door_ever_opened_is_ignored():

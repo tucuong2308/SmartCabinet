@@ -87,6 +87,9 @@ class SessionLogic:
       - Ô lệch DB: trong Phiên là ô đỏ (gợi ý cần quẹt); ngoài Phiên là "anomaly".
       - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên (firmware cũ không báo cửa mở: từ lúc mở Phiên). Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
+      - Cửa đóng mà còn Ô "Đã lấy" chưa quẹt (Ô người của Phiên lấy): Phiên chờ quẹt bù tối đa late_scan_s (3 phút),
+        chỉ quẹt được thiết bị của các Ô đó. Quẹt hết -> kết thúc không lỗi; hết giờ hoặc người khác Quẹt thẻ ->
+        kết thúc, Ô còn lại ghi Taken without scan cho người đã lấy. Mốc 5 phút xét tại lúc cửa đóng.
       - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (quẹt trước mốc thì Phiên cũ không bị lỗi cửa).
         Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
         (có lỗi cửa) và mở Phiên mới cho chính người đó, mốc tính lại từ đầu.
@@ -95,9 +98,10 @@ class SessionLogic:
     """
 
     def __init__(self, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5,
-                 admin_cards=(), door_limit_s=300):
+                 admin_cards=(), door_limit_s=300, late_scan_s=180):
         self.repeat_ignore_s = repeat_ignore_s
         self.door_limit_s = door_limit_s
+        self.late_scan_s = late_scan_s   # đóng cửa mà còn Ô "Đã lấy" chưa quẹt: chờ quẹt bù bao lâu
         self._clock = clock            # giây, đơn điệu: chống đọc lặp, mốc 5 phút
         self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
         self._admin_cards = {_norm(c) for c in admin_cards if _norm(c)}
@@ -134,6 +138,9 @@ class SessionLogic:
         self._mismatch_at_open = set(mismatch_at_open)
         self._unread_at_open = set(unread_at_open)   # Ô chưa có tín hiệu lúc mở Phiên: tín hiệu đầu tiên là gốc
         self._pending_reminded = False
+        # Quẹt bù: cửa đã đóng mà còn Ô "Đã lấy" chưa quẹt -> Phiên chờ tới _late_deadline (clock)
+        self._late_closed_at = None     # lúc cửa đóng (clock); mốc 5 phút xét tại lúc này
+        self._late_deadline = None
         # Tem vừa quẹt trả mà Ô của nó chưa báo "có vật": quẹt lại lúc này là đầu đọc bắt lại Tem khi đang đem
         # thiết bị đi đặt, không phải Mượn
         self._awaiting_put = set()
@@ -151,6 +158,20 @@ class SessionLogic:
     def pending(self):
         """Ô -> BORROW/RETURN: Ô lệch DB trong Phiên mà thiết bị chưa được quẹt (ô đỏ)."""
         return dict(self._pending)
+
+    @property
+    def late_scan(self):
+        """Cửa đã đóng, Phiên đang chờ quẹt bù các Ô "Đã lấy"."""
+        return self.in_session and self._late_deadline is not None
+
+    @property
+    def late_scan_left_s(self):
+        """Số giây còn lại để quẹt bù (0 nếu không chờ)."""
+        return max(0, int(self._late_deadline - self._clock() + 0.999)) if self.late_scan else 0
+
+    def taken_unscanned(self):
+        """Ô "Đã lấy" chưa quẹt sẽ bị quy Taken without scan cho người của Phiên (chỉ Ô người đó lấy)."""
+        return sorted(s for s, action in self._pending.items() if action == BORROW and self._charges_unscanned(s))
 
     @property
     def awaiting_put(self):
@@ -297,7 +318,18 @@ class SessionLogic:
         self._door_deadline = self._clock() + self.door_limit_s
 
     def tick(self):
-        """Thời gian trôi qua (lớp ngoài gọi mỗi giây). "door_alarm" đúng một lần khi Phiên vừa bị Door not closed."""
+        """
+        Thời gian trôi qua (lớp ngoài gọi mỗi giây):
+          door_alarm   : đúng một lần khi Phiên vừa bị Door not closed
+          late_done    : đang chờ quẹt bù mà không còn Ô "Đã lấy" chưa quẹt -> lớp ngoài end("late_scan_done")
+          late_timeout : hết thời gian quẹt bù -> lớp ngoài end("late_scan_timeout")
+        """
+        if self.late_scan:
+            if not self.taken_unscanned():
+                return "late_done"
+            if self._clock() >= self._late_deadline:
+                return "late_timeout"
+            return None
         if not self.in_session or self._door_ng_at is not None or self._door_deadline is None:
             return None
         if self._takeover_swipe_at is not None and self._takeover_swipe_at < self._door_deadline:
@@ -308,7 +340,9 @@ class SessionLogic:
         return None
 
     def _door_ng_at_time(self, at):
-        """Phiên đã bị Door not closed tính đến thời điểm `at` chưa."""
+        """Phiên đã bị Door not closed tính đến thời điểm `at` chưa (cửa đã đóng chờ quẹt bù: xét tại lúc đóng)."""
+        if self._late_closed_at is not None:
+            at = min(at, self._late_closed_at)
         if self._door_ng_at is not None and self._door_ng_at <= at:
             return True
         return self._door_deadline is not None and at >= self._door_deadline
@@ -420,7 +454,9 @@ class SessionLogic:
         Trả về:
           opened     : cửa mở trong Phiên (lớp ngoài hủy hẹn giờ mở khóa)
           no_session : cửa đổi trạng thái khi không có Phiên
-          ignored    : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu)
+          ignored    : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu), hoặc đã đang chờ quẹt bù
+          late_scan  : cửa đóng mà còn Ô "Đã lấy" chưa quẹt -> Phiên chờ quẹt bù tối đa late_scan_s
+                       (chỉ quẹt được thiết bị của các Ô đó; người khác Quẹt thẻ thì chốt lỗi ngay)
           end        : cửa đóng -> kết thúc Phiên
         """
         if is_open:
@@ -433,10 +469,21 @@ class SessionLogic:
             if not self._door_opened:
                 self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
                 self._door_ng_at = None         # lỗi theo mốc dự phòng (từ lúc mở Phiên) không còn đúng
+            if self._late_closed_at is not None:
+                # mở lại khi đang chờ quẹt bù: thời gian cửa đóng không tính vào mốc 5 phút
+                if self._door_deadline is not None:
+                    self._door_deadline += self._clock() - self._late_closed_at
+                self._late_closed_at = self._late_deadline = None
             self._door_opened = True
             return "opened"
         if self._fw_reports_door and not self._door_opened:
             return "ignored"
+        if self.late_scan:
+            return "ignored"
+        if self.late_scan_s > 0 and self.taken_unscanned():
+            self._late_closed_at = self._clock()
+            self._late_deadline = self._late_closed_at + self.late_scan_s
+            return "late_scan"
         return "end"
 
     def relay_changed(self, is_on):
@@ -511,7 +558,9 @@ class SessionLogic:
     def device_scanned(self, tag):
         """
         Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc).
-        Lý do từ chối: no_session, unknown_tag, no_sensor, repeat_read, put_first, sensor_unknown, take_out_first.
+        Lý do từ chối: no_session, unknown_tag, no_sensor, repeat_read, door_closed, put_first, sensor_unknown,
+        take_out_first.
+          door_closed: đang chờ quẹt bù mà thiết bị không thuộc Ô "Đã lấy" chưa quẹt.
           put_first: vừa quẹt trả mà chưa đặt vào Ô -> không tính là Mượn lại.
         """
         if not self.in_session:
@@ -521,6 +570,8 @@ class SessionLogic:
             return ScanDecision(False, "unknown_tag")
         if not dev["sensor"]:
             return ScanDecision(False, "no_sensor", device=dict(dev))   # Thiết bị ảo: ngoài phạm vi
+        if self.late_scan and dev["sensor"] not in self.taken_unscanned():
+            return ScanDecision(False, "door_closed", device=dict(dev))   # cửa đã đóng: chỉ quẹt bù thiết bị đã lấy
         # Đầu đọc UHF bắn lại cùng Tem vài lần/giây: không để lần đọc sau TRẢ ngay thiết bị vừa MƯỢN.
         # Mỗi lần đọc lặp gia hạn cửa sổ: thiết bị còn nằm trước đầu đọc thì vẫn bị bỏ qua.
         last = self._recent_tx.get(tag)

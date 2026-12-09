@@ -272,3 +272,15 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
 - Đề xuất: vẫn nhận trả, **không** gắn `Returned by another person` (không có gì để so; tránh ghi lỗi oan).
 - Trả lời: giữ như đề xuất.
 - **Chốt:** như đề xuất.
+
+### Q43 — Quẹt bù sau khi đóng cửa (2026-12-09)
+- Bối cảnh: bản app gốc giữ phiên khi cửa đóng mà còn ô đỏ, cho quẹt bù; bản theo Q-case kết thúc phiên ngay khi cửa đóng.
+- Trả lời: cho quẹt bù, nhưng:
+  - chỉ ô **"Đã lấy"** (thiết bị đã lấy ra mà chưa quẹt) được quẹt bù, trong **3 phút** sau khi cửa đóng; ô "Đã đặt" (đặt vào mà chưa quẹt) vẫn chốt lỗi khi cửa đóng, vì tem nằm trong tủ đã khóa (Q4);
+  - **người khác quẹt thẻ** thì chốt lỗi ngay;
+  - **chỉ ghi lỗi cho thiết bị mà người đó lấy** (ô đã trống từ trước khi mở phiên không tính cho người của phiên).
+- **Chốt:**
+  - Cửa đóng mà còn ô "Đã lấy" do người của phiên lấy → phiên **chưa kết thúc**, chờ quẹt bù tối đa 3 phút (`LATE_SCAN_S`). Trong lúc chờ chỉ quẹt được thiết bị của các ô đó.
+  - Quẹt hết → phiên kết thúc, dòng mượn không lỗi. Hết 3 phút → phiên kết thúc, ô còn lại ghi `Taken without scan` cho người đã lấy.
+  - Người khác quẹt thẻ trong lúc chờ → phiên cũ kết thúc ngay, lỗi ghi cho người đã lấy; người mới mở phiên của mình.
+  - Mốc 5 phút (`Door not closed`) xét tại lúc cửa đóng, không tính thời gian chờ quẹt bù. Mở cửa lại trong lúc chờ → phiên tiếp tục bình thường, thời gian cửa đóng không tính vào mốc 5 phút.
