@@ -28,6 +28,7 @@ UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng
 # --- LƯU TRẠNG THÁI & NHẬT KÝ ---
 PENDING_STATE_FILE = "pending_state.json"   # Phiên đang mở (người, các lượt quẹt) để không mất khi app khởi động lại
 AUDIT_LOG_FILE = "audit_log.jsonl"          # Nhật ký sự kiện (mở phiên, bất thường, giao dịch lỗi...)
+EMPLOYEE_NAMES_FILE = "employee_names.json"  # Mã NV -> tên của người đã quẹt thẻ ở Tủ (hiện tên khi server không trả tên)
 OUTBOX_FILE = "outbox.json"                 # Dòng lịch sử của các Phiên đã kết thúc, chưa gửi được lên server
 OUTBOX_RETRY_MS = 60000                     # Gửi lại dòng lịch sử còn tồn sau mỗi khoảng này
 

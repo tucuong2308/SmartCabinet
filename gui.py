@@ -116,12 +116,14 @@ def _fmt_dt(dt):
     return dt.strftime("%d/%m %H:%M") if dt else ""
 
 
-def _employee_name(rec):
+def _employee_name(rec, known_names=None):
+    """Tên người mượn: trường tên server trả về, không có thì tên Tủ đã biết (người từng quẹt thẻ), cuối cùng là mã NV."""
     for field in NAME_FIELDS:
         value = str(rec.get(field) or "").strip()
         if value:
             return value
-    return str(rec.get("LENDING_Requester") or "N/A")
+    code = str(rec.get("LENDING_Requester") or "").strip()
+    return (known_names or {}).get(code.upper()) or code or "N/A"
 
 
 def _short_name(name):
@@ -185,6 +187,7 @@ class SmartCabinetApp:
         self.selected_cabinet = DEFAULT_CABINET_ID
         self.items_data = []
         self.lending_data = []
+        self._employee_names = storage.load_employee_names()   # mã NV -> tên (người từng quẹt thẻ ở Tủ)
         self.api_error_msg = ""
         self.api_warning_msg = ""
         self.cards = {}         # RFID tag -> card
@@ -745,6 +748,14 @@ class SmartCabinetApp:
         self._begin_session(user)
         self._show_banner(f"🔄 Đã mở Phiên mới, thêm {_door_limit_minutes()} phút.", BORROW_BTN_BG, 2200)
 
+    def _remember_employee_name(self, code, name):
+        """Nhớ tên của mã NV (để danh sách đang mượn hiện tên khi server không trả tên)."""
+        code, name = str(code or "").strip().upper(), str(name or "").strip()
+        if not code or not name or name == "N/A" or self._employee_names.get(code) == name:
+            return
+        self._employee_names[code] = name
+        storage.save_employee_names(self._employee_names)
+
     def _verify_worker(self, card_code):
         try:
             is_valid, result = api_service.verify_employee(card_code)
@@ -760,6 +771,7 @@ class SmartCabinetApp:
             storage.audit("AUTH_DENIED", card=card_code, reason=result)
             self._show_banner(f"⚠️ TỪ CHỐI TRUY CẬP\nMã thẻ: {card_code} - {result}", EXIT_BG, 3000)
             return
+        self._remember_employee_name(result.get("code"), result.get("name"))
         if self.session.in_session:
             # Người khác quẹt thẻ: gửi lệnh mở trước; được thì kết thúc Phiên cũ (lỗi cửa xét tại lúc quẹt)
             # rồi mở Phiên mới, cùng Tủ. Không gửi được -> Phiên cũ vẫn tiếp tục.
@@ -1637,7 +1649,7 @@ class SmartCabinetApp:
             rows.append({
                 "control_no": control_no,
                 "device": display_name(control_no),   # 'ENG-00060' -> 'Headset 2' theo sơ đồ tủ
-                "employee": _employee_name(rec),
+                "employee": _employee_name(rec, self._employee_names),
                 "dept": str(rec.get("LENDING_requestDept") or "N/A"),
                 "borrow": borrow,
                 "borrow_text": _fmt_dt(borrow) or _fmt_time(rec.get("LENDING_requestDate")) or "-",

@@ -10,7 +10,7 @@ import os
 import threading
 from datetime import datetime
 
-from config import PENDING_STATE_FILE, AUDIT_LOG_FILE, OUTBOX_FILE
+from config import PENDING_STATE_FILE, AUDIT_LOG_FILE, OUTBOX_FILE, EMPLOYEE_NAMES_FILE
 
 _lock = threading.Lock()
 
@@ -71,3 +71,15 @@ def save_outbox(entries):
 def load_outbox():
     entries = _read_json(OUTBOX_FILE, "outbox")
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def save_employee_names(names):
+    """Mã NV -> tên (dict)."""
+    _write_json(EMPLOYEE_NAMES_FILE, names, "tên nhân viên")
+
+
+def load_employee_names():
+    names = _read_json(EMPLOYEE_NAMES_FILE, "tên nhân viên")
+    if not isinstance(names, dict):
+        return {}
+    return {str(k).strip().upper(): str(v).strip() for k, v in names.items() if str(k).strip() and str(v or "").strip()}

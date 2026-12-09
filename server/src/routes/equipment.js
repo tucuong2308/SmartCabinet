@@ -4,6 +4,13 @@ const { getPool } = require("../db");
 const Equipment_Tool_PC =
   process.env.Equipment_Tool_PC || "[MasterKey].[dbo].[Equipment_Tool_PC]";
 
+const User_Info =
+  process.env.User_Info || "[UserInformation].[dbo].[User_Info]";
+
+const Equipment_Tool_PC_LendingHistory =
+  process.env.Equipment_Tool_PC_LendingHistory ||
+  "[MasterKey].[dbo].[Equipment_Tool_PC_LendingHistory]";
+
 const CabinetCount = async (req, res) => {
   try {
     const pool = await getPool();
@@ -157,12 +164,28 @@ const getEquipment_lending = async (req, res) => {
       });
     }
 
+    // Kèm Borrow_Name (tên người mượn) để app hiện tên thay vì mã NV:
+    // lấy từ User_Info theo mã NV, không có thì lấy từ dòng mượn gần nhất trong lịch sử.
     const query = `
-      SELECT *
-      FROM ${Equipment_Tool_PC}
-      WHERE Cabinet = @Cabinet
-        AND Borrow = 'Need Borrow'
-        AND Using_Status = 'Lending'
+      SELECT E.*,
+             COALESCE(U.FullName, H.Borrow_Name) AS Borrow_Name
+      FROM ${Equipment_Tool_PC} E
+      OUTER APPLY (
+        SELECT TOP 1 FullName
+        FROM ${User_Info}
+        WHERE LTRIM(RTRIM(Code)) = LTRIM(RTRIM(E.LENDING_Requester))
+      ) U
+      OUTER APPLY (
+        SELECT TOP 1 Borrow_Name
+        FROM ${Equipment_Tool_PC_LendingHistory}
+        WHERE controlNo = E.controlNo
+          AND borrower = E.LENDING_Requester
+          AND Borrow_Name IS NOT NULL
+        ORDER BY borrowDate DESC
+      ) H
+      WHERE E.Cabinet = @Cabinet
+        AND E.Borrow = 'Need Borrow'
+        AND E.Using_Status = 'Lending'
     `;
 
     const result = await pool

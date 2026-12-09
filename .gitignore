@@ -6,3 +6,5 @@ audit_log.jsonl
 venv/
 mock_server/*.db
 .pytest_cache/
+employee_names.json
+outbox.json
