@@ -2,6 +2,7 @@
 Bảng trường hợp của sheet `cases` (Mượn 0–6, Trả 0–8) và sheet `flow` (trả không quẹt), chạy qua module logic Phiên.
 Kết quả mong đợi: docs/grilling/2026-12-case-logic.md (bảng ở Q27).
 Mượn 5 / Mượn 6: người khác Quẹt thẻ trước / sau mốc 5 phút (suy từ kết quả OK / Door not closed của sheet).
+Từ Q44: cửa đang mở thì người khác quẹt không được nhận; phải đóng cửa rồi quẹt lại.
 """
 import pytest
 
@@ -68,6 +69,8 @@ def run(steps):
         elif step == "lock_released":            # khóa tự nhả, cửa chưa từng mở
             assert logic.relay_changed(False) == "end"
             ended(logic.end("door_not_opened"))
+        elif step == "other_card_rejected":      # người khác Quẹt thẻ khi cửa đang mở: không nhận (Q44)
+            assert logic.card_swiped(args[0]["card_code"]) == "close_door_first"
         elif step == "other_card":               # người khác Quẹt thẻ, xác thực xong
             assert logic.card_swiped(args[0]["card_code"]) == "verify"
             ended(logic.end("other_card"))
@@ -113,10 +116,12 @@ CASES = {
     "Mượn 4": ([("open", A), ("door_open",), ("take", "S1"), LATE, ("close",)], [borrow(ng=f"{TWS}, {DNC}")]),
     "Mượn 3 – quẹt bù sau khi đóng cửa": (
         [("open", A), ("door_open",), ("take", "S1"), ("close_then_scan", "TAG1")], [borrow()]),
-    "Mượn 5": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("wait", 200), ("other_card", B),
-                ("close",)], [borrow(), opened_row(B)]),
-    "Mượn 6": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), LATE, ("other_card", B),
-                ("close",)], [borrow(ng=DNC), opened_row(B)]),
+    "Mượn 5": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), ("wait", 200),
+                ("other_card_rejected", B), ("close",), ("open", B), ("door_open",), ("close",)],
+               [borrow(), opened_row(B)]),
+    "Mượn 6": ([("open", A), ("door_open",), ("take", "S1"), ("scan", "TAG1"), LATE,
+                ("other_card_rejected", B), ("close",), ("open", B), ("door_open",), ("close",)],
+               [borrow(ng=DNC), opened_row(B)]),
     "Trả 0": ([("open", A), ("lock_released",)], []),
     "Trả 1": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), ("close",)], [ret()]),
     "Trả 2": ([("open", A), ("door_open",), ("scan", "TAG2"), ("put", "S2"), LATE, ("close",)], [ret(ng=DNC)]),

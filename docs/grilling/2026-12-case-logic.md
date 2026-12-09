@@ -284,3 +284,12 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
   - Quẹt hết → phiên kết thúc, dòng mượn không lỗi. Hết 3 phút → phiên kết thúc, ô còn lại ghi `Taken without scan` cho người đã lấy.
   - Người khác quẹt thẻ trong lúc chờ → phiên cũ kết thúc ngay, lỗi ghi cho người đã lấy; người mới mở phiên của mình.
   - Mốc 5 phút (`Door not closed`) xét tại lúc cửa đóng, không tính thời gian chờ quẹt bù. Mở cửa lại trong lúc chờ → phiên tiếp tục bình thường, thời gian cửa đóng không tính vào mốc 5 phút.
+
+### Q44 — Người khác quẹt thẻ khi cửa đang mở (2026-12-09)
+- Bối cảnh: trước đây người khác quẹt thẻ lúc cửa đang mở thì nhận tủ ngay — phiên cũ kết thúc (quẹt trước mốc 5' thì phiên cũ không bị lỗi cửa), phiên mới bắt đầu khi cửa vẫn mở (Q11, Q19).
+- Trả lời: thẻ nhân viên chỉ quẹt được khi tủ đang đóng; người khác đến quẹt lúc tủ đang mở thì không nhận, phải đóng tủ rồi quẹt lại.
+- **Chốt:**
+  - Cửa đang mở mà **người khác** quẹt thẻ → không nhận, không xác thực, phiên đang mở vẫn tiếp tục; màn hình báo "Tủ đang MỞ - chưa nhận thẻ. Vui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại." và ghi audit `CARD_REJECTED_DOOR_OPEN`. Cửa mở khi không có phiên cũng vậy.
+  - Vẫn dùng được khi cửa mở: **chính người của phiên** quẹt lại (gia hạn / phiên mới khi quá 5', Q21, Q25) và **thẻ admin** giải phóng ô đỏ.
+  - Người khác vẫn nhận tủ được khi phiên còn mở mà cửa **đã đóng**: đang chờ quẹt bù (Q43), hoặc đã mở khóa mà cửa chưa mở.
+  - Hệ quả: người khác không còn "cứu" được phiên trước khỏi `Door not closed`; cửa mở quá 5' thì người của phiên bị lỗi cửa.

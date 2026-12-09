@@ -706,6 +706,13 @@ class SmartCabinetApp:
             return
 
         decision = self.session.card_swiped(card_code)
+        if decision == "close_door_first":
+            # Cửa đang mở: người khác chỉ quẹt thẻ được sau khi đóng cửa (Q44)
+            storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
+                          user=(self.current_user or {}).get("code"))
+            self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
+                              NOTICE_TITLE_FG, 3000)
+            return
         if decision == "admin_release":
             self._admin_force_release(card_code)
             return
@@ -772,6 +779,14 @@ class SmartCabinetApp:
             self._show_banner(f"⚠️ TỪ CHỐI TRUY CẬP\nMã thẻ: {card_code} - {result}", EXIT_BG, 3000)
             return
         self._remember_employee_name(result.get("code"), result.get("name"))
+        if self.session.door_is_open:
+            # cửa lại mở trong lúc xác thực: người khác chỉ nhận được Tủ khi cửa đã đóng (Q44)
+            self.session.takeover_failed()
+            storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
+                          user=(self.current_user or {}).get("code"))
+            self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
+                              NOTICE_TITLE_FG, 3000)
+            return
         if self.session.in_session:
             # Người khác quẹt thẻ: gửi lệnh mở trước; được thì kết thúc Phiên cũ (lỗi cửa xét tại lúc quẹt)
             # rồi mở Phiên mới, cùng Tủ. Không gửi được -> Phiên cũ vẫn tiếp tục.

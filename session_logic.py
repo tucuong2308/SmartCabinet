@@ -90,7 +90,9 @@ class SessionLogic:
       - Cửa đóng mà còn Ô "Đã lấy" chưa quẹt (Ô người của Phiên lấy): Phiên chờ quẹt bù tối đa late_scan_s (3 phút),
         chỉ quẹt được thiết bị của các Ô đó. Quẹt hết -> kết thúc không lỗi; hết giờ hoặc người khác Quẹt thẻ ->
         kết thúc, Ô còn lại ghi Taken without scan cho người đã lấy. Mốc 5 phút xét tại lúc cửa đóng.
-      - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (quẹt trước mốc thì Phiên cũ không bị lỗi cửa).
+      - Cửa đang mở thì người khác Quẹt thẻ không được nhận (close_door_first): phải đóng cửa rồi quẹt lại (Q44).
+        Người của Phiên quẹt lại (gia hạn) và thẻ admin giải phóng ô đỏ vẫn dùng được khi cửa mở.
+      - Phiên kết thúc khi cửa đóng, hoặc khi người khác Quẹt thẻ (lúc cửa đã đóng: đang chờ quẹt bù / chưa mở cửa).
         Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
         (có lỗi cửa) và mở Phiên mới cho chính người đó, mốc tính lại từ đầu.
         (Ngoài ra: HOÀN TẤT, hết giờ mở khóa mà cửa chưa mở, admin giải phóng.)
@@ -158,6 +160,11 @@ class SessionLogic:
     def pending(self):
         """Ô -> BORROW/RETURN: Ô lệch DB trong Phiên mà thiết bị chưa được quẹt (ô đỏ)."""
         return dict(self._pending)
+
+    @property
+    def door_is_open(self):
+        """Cửa Tủ đang mở (theo tín hiệu cuối cùng)."""
+        return self._door_is_open
 
     @property
     def late_scan(self):
@@ -293,10 +300,12 @@ class SessionLogic:
                           phần trước khi quẹt lại mang Door not closed, Phiên mới tính mốc lại từ đầu
           renew_unlock  : như renew, và gửi lại lệnh mở khóa
           admin_release : thẻ admin khi Phiên còn ô đỏ -> lớp ngoài gọi end("admin_force")
+          close_door_first : cửa Tủ đang mở mà người khác (không phải người của Phiên) quẹt thẻ -> không nhận,
+                          phải đóng cửa rồi quẹt lại (Q44)
         """
         code = _norm(card_code)
         if not self.in_session:
-            return "verify"
+            return "close_door_first" if self._door_is_open else "verify"
         if code in self._admin_cards and self._pending:
             return "admin_release"
         if code == _norm(self._user.get("card_code")):
@@ -305,6 +314,8 @@ class SessionLogic:
             if self._door_deadline is not None:
                 self._restart_door_deadline()
             return "extend" if self._relay_on else "extend_unlock"
+        if self._door_is_open:
+            return "close_door_first"   # người khác chỉ quẹt được khi cửa đã đóng
         if self._takeover_swipe_at is None:
             # mốc của Phiên cũ xét tại lúc quẹt (không phải lúc xác thực xong); lượt quẹt sau không ghi đè
             self._takeover_swipe_at = self._clock()
