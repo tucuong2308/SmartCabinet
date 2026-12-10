@@ -61,12 +61,6 @@ UHF_RECONNECT_S = 3
 SERIAL_PORT = "/dev/ttyACM0"  # Cổng USB Arduino Mega 2560 trên Raspberry Pi 4
 SERIAL_BAUDRATE = 115200
 SERIAL_RECONNECT_S = 3
-# Mega chỉ gửi khi có thay đổi, nên im lặng là bình thường. Im quá SERIAL_IDLE_POLL_S giây -> Pi hỏi "STATUS";
-# hỏi rồi mà thêm SERIAL_SILENCE_TIMEOUT_S giây vẫn không có dòng nào -> coi như Mega / cáp USB bị treo:
-# đóng cổng, mở lại (mở cổng làm Mega tự reset) để đọc lại cảm biến, thay vì đứng im mãi.
-SERIAL_IDLE_POLL_S = 10
-SERIAL_SILENCE_TIMEOUT_S = 5
-SERIAL_WRITE_TIMEOUT_S = 1    # ghi Serial không được treo luồng giao diện khi chip USB-serial bị treo
 ARDUINO_OPEN_CMD = "OPEN"
 ARDUINO_CLOSE_CMD = "CLOSED"  # Pi gửi khi reed trên GPIO báo cửa đóng -> Mega khóa lại
 TOTAL_SENSORS = 30            # S1 -> S30
