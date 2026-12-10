@@ -57,6 +57,7 @@ SERIAL_PORT = "/dev/ttyACM0"  # Cổng USB Arduino Mega 2560 trên Raspberry Pi 
 SERIAL_BAUDRATE = 115200
 SERIAL_RECONNECT_S = 3
 ARDUINO_OPEN_CMD = "OPEN"
+ARDUINO_CLOSE_CMD = "CLOSED"  # Pi gửi khi reed trên GPIO báo cửa đóng -> Mega khóa lại
 TOTAL_SENSORS = 30            # S1 -> S30
 
 # --- CẤU HÌNH MÀU SẮC (theo bản thiết kế "interface") ---

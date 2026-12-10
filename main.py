@@ -3,7 +3,7 @@ import tkinter as tk
 import pigpio
 
 from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE,
-                    DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS)
+                    DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS, ARDUINO_CLOSE_CMD)
 from gui import SmartCabinetApp
 from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO
 
@@ -57,9 +57,14 @@ def main():
     # 4. Cảm biến cửa nối thẳng GPIO Pi
     door_sensor = None
     if door_from_gpio:
+        def on_gpio_door(is_open):
+            app.handle_door_change(is_open)
+            if not is_open:
+                arduino_bridge.send_command(ARDUINO_CLOSE_CMD)  # cửa đóng -> Mega khóa lại
+
         if pi.connected:
             door_sensor = DoorSensorGPIO(
-                pi, DOOR_GPIO_PINS, on_door_change=app.handle_door_change,
+                pi, DOOR_GPIO_PINS, on_door_change=on_gpio_door,
                 closed_level=DOOR_CLOSED_LEVEL, debounce_ms=DOOR_DEBOUNCE_MS,
             )
         else:

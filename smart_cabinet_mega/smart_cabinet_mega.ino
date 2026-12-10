@@ -5,6 +5,7 @@
 //   "RELAY=ON" / "RELAY=OFF"      xác nhận khóa mở / đóng lại
 // Nhận từ Pi:
 //   "OPEN"    mở khóa
+//   "CLOSED"  cửa đã đóng (Pi đọc reed trên GPIO) -> khóa lại ngay nếu đang mở khóa
 //   "STATUS"  gửi lại toàn bộ trạng thái
 
 const int RELAY_PIN = 2;
@@ -67,6 +68,8 @@ void setRelay(bool on) {
 void handleCommand(const char *cmd) {
   if (strcmp(cmd, "OPEN") == 0) {
     setRelay(true);            // OPEN lặp lại -> gia hạn thời gian mở khóa
+  } else if (strcmp(cmd, "CLOSED") == 0 || strcmp(cmd, "CLOSE") == 0) {
+    if (relayOn) setRelay(false);  // Pi báo cửa đã đóng -> khóa lại
   } else if (strcmp(cmd, "STATUS") == 0) {
     sendSensorStatus();
     sendDoorStatus();
