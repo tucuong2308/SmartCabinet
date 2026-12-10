@@ -9,7 +9,8 @@ import serial.tools.list_ports
 from evdev import ecodes
 
 from config import (UHF_KEYWORDS, UHF_DEVICE_NAME, UHF_RECONNECT_S,
-                    SERIAL_PORT, SERIAL_BAUDRATE, SERIAL_RECONNECT_S)
+                    SERIAL_PORT, SERIAL_BAUDRATE, SERIAL_RECONNECT_S,
+                    SERIAL_IDLE_POLL_S, SERIAL_SILENCE_TIMEOUT_S, SERIAL_WRITE_TIMEOUT_S)
 
 
 def _safe_call(fn, *args):
@@ -439,6 +440,43 @@ class UHFListener:
 
 
 # =====================================================================
+class LinkWatchdog:
+    """
+    Phát hiện Mega / chip USB-serial bị TREO mà cổng vẫn mở (readline chỉ trả về rỗng, không báo lỗi).
+    Mega chỉ gửi khi có thay đổi nên im lặng là bình thường: im quá poll_s -> "poll" (hỏi STATUS);
+    đã hỏi mà thêm timeout_s vẫn không nghe gì -> "dead" (phải đóng cổng và kết nối lại).
+    """
+
+    def __init__(self, clock, poll_s, timeout_s):
+        self.clock = clock
+        self.poll_s = poll_s
+        self.timeout_s = timeout_s
+        self._last_rx = clock()
+        self._polled_at = None
+
+    def heard(self):
+        """Nhận được 1 dòng bất kỳ từ Mega."""
+        self._last_rx = self.clock()
+        self._polled_at = None
+
+    def polled(self):
+        """Vừa gửi STATUS: phải có trả lời trong timeout_s."""
+        self._polled_at = self.clock()
+
+    def check(self):
+        now = self.clock()
+        if self._polled_at is not None:
+            return "dead" if now - self._polled_at >= self.timeout_s else None
+        if now - self._last_rx >= self.poll_s:
+            return "poll"
+        return None
+
+
+class LinkSilent(Exception):
+    """Mega không trả lời STATUS."""
+
+
+# =====================================================================
 class ArduinoSerialBridge:
     """
     Giao tiếp Serial 2 chiều với Arduino Mega 2560 (30 cảm biến S1..S30 + khóa tủ + cảm biến cửa)
@@ -456,6 +494,8 @@ class ArduinoSerialBridge:
         self._lock = threading.Lock()
         self._last_status = None
         self._last_error = None
+        self._last_relay = None      # chỉ báo GUI khi relay ĐỔI (STATUS định kỳ gửi lại RELAY=OFF)
+        self._last_rx_lines = {}     # loại dòng -> dòng in gần nhất (không in lại trả lời STATUS giống hệt)
 
     def start(self):
         self.running = True
@@ -467,13 +507,14 @@ class ArduinoSerialBridge:
             ser, self.ser = self.ser, None
         self._close(ser)
 
-    def send_command(self, cmd):
+    def send_command(self, cmd, quiet=False):
         with self._lock:
             if self.ser and self.ser.is_open:
                 try:
                     self.ser.write(f"{cmd.strip()}\n".encode("utf-8"))
                     self.ser.flush()
-                    print(f"📤 [ARDUINO TX] {cmd.strip()}")
+                    if not quiet:
+                        print(f"📤 [ARDUINO TX] {cmd.strip()}")
                     return True
                 except Exception as e:
                     print(f"❌ [ARDUINO TX ERROR] {e}")
@@ -541,7 +582,12 @@ class ArduinoSerialBridge:
             _safe_call(self.on_sensor_change, sensor_name, int(value))
         relay_states = RELAY_RE.findall(line)
         for state in relay_states:
-            _safe_call(self.on_relay_change, state == "ON")
+            is_on = state == "ON"
+            # Bỏ RELAY lặp lại: trả lời STATUS định kỳ "RELAY=OFF" có thể tới ngay sau khi GUI vừa gửi OPEN
+            # (Mega xử lý STATUS trước) -> nếu báo lên, GUI tưởng khóa đã nhả và kết thúc Phiên oan.
+            if is_on != self._last_relay:
+                self._last_relay = is_on
+                _safe_call(self.on_relay_change, is_on)
         if relay_states:
             return  # dòng "RELAY=ON" không phải tín hiệu cửa
         for state in DOOR_RE.findall(line):
@@ -555,7 +601,8 @@ class ArduinoSerialBridge:
         errors = []
         for port in candidates:
             try:
-                return serial.Serial(port, SERIAL_BAUDRATE, timeout=1), port
+                return serial.Serial(port, SERIAL_BAUDRATE, timeout=1,
+                                     write_timeout=SERIAL_WRITE_TIMEOUT_S), port
             except Exception as e:
                 errors.append(f"{port}: {e}")
         return None, " | ".join(errors)
@@ -565,45 +612,71 @@ class ArduinoSerialBridge:
             self._last_error = msg
             print(msg)
 
+    def _log_rx(self, line):
+        kind = line.split("=", 1)[0]
+        if self._last_rx_lines.get(kind) != line:
+            self._last_rx_lines[kind] = line
+            print(f"📥 [ARDUINO RX] {line}")
+
     def _read_worker(self):
+        # Luồng này KHÔNG được chết: chết là cảm biến đứng im mãi mà màn hình không biết.
         while self.running:
-            ser = None
             try:
-                ser, port_or_err = self._open_any_port()
-                if ser is None:
-                    self._log_once(f"❌ [ARDUINO] {port_or_err}. Các cổng hiện có:\n{self.describe_ports()}\n"
-                                   f"   -> Kiểm tra cáp USB; nếu lỗi 'Permission denied' chạy: "
-                                   f"sudo usermod -aG dialout $USER (rồi đăng nhập lại)")
-                    self._notify_status(False, "Not Found")
-                else:
-                    port = port_or_err
-                    time.sleep(1.5)  # Mega tự reset khi mở cổng
-                    ser.reset_input_buffer()
-                    with self._lock:
-                        self.ser = ser
-                    self._last_error = None
-                    self.send_command("STATUS")  # lấy ngay trạng thái cửa / relay sau khi kết nối
-                    print(f"✅ [ARDUINO] Đã kết nối Serial tại {port}")
-                    self._notify_status(True, port)
-
-                    while self.running and ser.is_open:
-                        raw_line = ser.readline()
-                        if not raw_line:
-                            continue
-                        line = raw_line.decode("utf-8", errors="ignore").strip().upper()
-                        if line:
-                            print(f"📥 [ARDUINO RX] {line}")
-                            self._handle_line(line)
-
+                self._connect_and_read()
             except Exception as e:
-                if self.running:
-                    self._log_once(f"❌ [ARDUINO] Mất kết nối: {e}")
-                    self._notify_status(False, str(e))
-            finally:
-                with self._lock:
-                    if self.ser is ser:
-                        self.ser = None
-                self._close(ser)  # tránh rò rỉ file descriptor khi kết nối lại
-
+                try:
+                    print(f"❌ [ARDUINO] Lỗi luồng đọc: {e}")
+                except Exception:
+                    pass
             if self.running:
                 time.sleep(SERIAL_RECONNECT_S)
+
+    def _connect_and_read(self):
+        ser = None
+        try:
+            ser, port_or_err = self._open_any_port()
+            if ser is None:
+                self._log_once(f"❌ [ARDUINO] {port_or_err}. Các cổng hiện có:\n{self.describe_ports()}\n"
+                               f"   -> Kiểm tra cáp USB; nếu lỗi 'Permission denied' chạy: "
+                               f"sudo usermod -aG dialout $USER (rồi đăng nhập lại)")
+                self._notify_status(False, "Not Found")
+                return
+            port = port_or_err
+            time.sleep(1.5)  # Mega tự reset khi mở cổng
+            ser.reset_input_buffer()
+            with self._lock:
+                self.ser = ser
+            self._last_error = None
+            self._last_relay = None
+            self._last_rx_lines.clear()
+            watchdog = LinkWatchdog(time.monotonic, SERIAL_IDLE_POLL_S, SERIAL_SILENCE_TIMEOUT_S)
+            self.send_command("STATUS")  # lấy ngay trạng thái cửa / relay sau khi kết nối
+            watchdog.polled()
+            print(f"✅ [ARDUINO] Đã kết nối Serial tại {port}")
+            self._notify_status(True, port)
+
+            while self.running and ser.is_open:
+                raw_line = ser.readline()   # timeout=1 s -> vòng lặp chạy ít nhất mỗi giây
+                if raw_line:
+                    watchdog.heard()
+                    line = raw_line.decode("utf-8", errors="ignore").strip().upper()
+                    if line:
+                        self._log_rx(line)
+                        self._handle_line(line)
+                state = watchdog.check()
+                if state == "poll":
+                    if not self.send_command("STATUS", quiet=True):
+                        raise LinkSilent("không gửi được STATUS")
+                    watchdog.polled()
+                elif state == "dead":
+                    raise LinkSilent(f"Mega không trả lời STATUS sau {SERIAL_SILENCE_TIMEOUT_S} s")
+
+        except Exception as e:
+            if self.running:
+                self._log_once(f"❌ [ARDUINO] Mất kết nối: {e}")
+                self._notify_status(False, str(e))
+        finally:
+            with self._lock:
+                if self.ser is ser:
+                    self.ser = None
+            self._close(ser)  # tránh rò rỉ file descriptor khi kết nối lại
