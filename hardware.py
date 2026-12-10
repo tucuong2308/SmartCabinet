@@ -99,6 +99,114 @@ class WiegandReader:
 
 
 # =====================================================================
+class DoorSensorGPIO:
+    """
+    Cảm biến cửa (reed switch / công tắc từ) nối TRỰC TIẾP vào GPIO Raspberry Pi (pigpio).
+    - Hỗ trợ 1 hoặc nhiều reed: cửa chỉ tính là ĐÓNG khi TẤT CẢ reed đều đóng (giống logic Arduino).
+    - Lọc nhiễu bằng glitch filter của pigpio (mức phải giữ nguyên debounce_ms mới được báo).
+    - Gọi on_door_change(is_open: bool) — cùng chữ ký với callback cửa của ArduinoSerialBridge.
+    - Có luồng đồng bộ lại định kỳ phòng khi lỡ cạnh (pigpiod khởi động lại, nhiễu mạnh...).
+
+    Đấu dây: reed nối giữa GPIO và GND, dùng pull-up nội 3.3V.
+    TUYỆT ĐỐI không nối GPIO Pi vào 5V.
+    """
+
+    def __init__(self, pi, gpio_pins, on_door_change, closed_level=0,
+                 debounce_ms=150, resync_s=1.0):
+        if isinstance(gpio_pins, int):
+            gpio_pins = [gpio_pins]
+        if not gpio_pins:
+            raise ValueError("DoorSensorGPIO cần ít nhất 1 chân GPIO")
+
+        self.pi = pi
+        self.pins = list(gpio_pins)
+        self.on_door_change = on_door_change
+        self.closed_level = closed_level
+        self.debounce_us = max(0, min(int(debounce_ms * 1000), 300000))  # pigpio cho tối đa 300 ms
+        self.resync_s = resync_s
+
+        self._lock = threading.Lock()
+        self._levels = {}
+        self._pending = {}        # dùng cho resync: lệch phải lặp lại 2 lần mới sửa
+        self._is_open = None
+        self._running = True
+
+        for g in self.pins:
+            self.pi.set_mode(g, pigpio.INPUT)
+            self.pi.set_pull_up_down(g, pigpio.PUD_UP)
+            self.pi.set_glitch_filter(g, self.debounce_us)
+
+        time.sleep(self.debounce_us / 1e6 + 0.02)  # chờ mức ổn định rồi mới đọc trạng thái đầu
+        for g in self.pins:
+            self._levels[g] = self.pi.read(g)
+
+        self._cbs = [self.pi.callback(g, pigpio.EITHER_EDGE, self._cb) for g in self.pins]
+        self._update()  # báo trạng thái ban đầu cho GUI
+
+        if self.resync_s:
+            threading.Thread(target=self._resync_worker, daemon=True).start()
+
+    @property
+    def is_open(self):
+        return self._is_open
+
+    def _cb(self, gpio, level, tick):
+        if level not in (0, 1):  # bỏ qua TIMEOUT (watchdog)
+            return
+        with self._lock:
+            self._levels[gpio] = level
+            self._pending.pop(gpio, None)
+        self._update()
+
+    def _update(self):
+        with self._lock:
+            closed = all(self._levels[g] == self.closed_level for g in self.pins)
+            is_open = not closed
+            if is_open == self._is_open:
+                return
+            self._is_open = is_open
+        print(f"🚪 [DOOR-GPIO] {'OPEN' if is_open else 'CLOSED'}  (mức chân: {self._levels})")
+        _safe_call(self.on_door_change, is_open)  # gọi NGOÀI lock
+
+    def _resync_worker(self):
+        while self._running:
+            time.sleep(self.resync_s)
+            if not self._running:
+                break
+            try:
+                changed = False
+                for g in self.pins:
+                    lv = self.pi.read(g)
+                    with self._lock:
+                        if lv == self._levels[g]:
+                            self._pending.pop(g, None)
+                        elif self._pending.get(g) == lv:   # lệch 2 lần liên tiếp -> tin là thật
+                            print(f"⚠️ [DOOR-GPIO] Resync GPIO{g}: {self._levels[g]} -> {lv}")
+                            self._levels[g] = lv
+                            self._pending.pop(g, None)
+                            changed = True
+                        else:
+                            self._pending[g] = lv
+                if changed:
+                    self._update()
+            except Exception as e:
+                print(f"❌ [DOOR-GPIO] Lỗi đọc GPIO: {e}")
+
+    def cleanup(self):
+        self._running = False
+        for cb in self._cbs:
+            try:
+                cb.cancel()
+            except Exception:
+                pass
+        for g in self.pins:
+            try:
+                self.pi.set_glitch_filter(g, 0)
+            except Exception:
+                pass
+
+
+# =====================================================================
 SENSOR_RE = re.compile(r"\b(S\d{1,2})\s*=\s*([01])\b")
 DOOR_RE = re.compile(r"\b(?:DOOR\s*=\s*)?(OPEN|CLOSED)\b")
 RELAY_RE = re.compile(r"\bRELAY\s*=\s*(ON|OFF)\b")

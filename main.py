@@ -2,9 +2,10 @@ import tkinter as tk
 
 import pigpio
 
-from config import WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE
+from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE,
+                    DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS)
 from gui import SmartCabinetApp
-from hardware import WiegandReader, UHFListener, ArduinoSerialBridge
+from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO
 
 
 def main():
@@ -17,10 +18,14 @@ def main():
     app = SmartCabinetApp(root)
     root.protocol("WM_DELETE_WINDOW", app.exit_app)
 
-    # 1. Arduino Mega 2560 (30 cảm biến S1..S30, cảm biến cửa, lệnh OPEN)
+    # Cửa lấy từ GPIO Pi (DOOR_GPIO_PINS) hay từ Arduino — KHÔNG bao giờ cả hai,
+    # vì Mega không còn nối reed sẽ luôn báo DOOR=OPEN và ghi đè trạng thái thật.
+    door_from_gpio = bool(DOOR_GPIO_PINS)
+
+    # 1. Arduino Mega 2560 (30 cảm biến S1..S30, khóa, lệnh OPEN; cửa nếu không dùng GPIO)
     arduino_bridge = ArduinoSerialBridge(
         on_sensor_change=app.handle_sensor_change,
-        on_door_change=app.handle_door_change,
+        on_door_change=None if door_from_gpio else app.handle_door_change,
         on_status_change=app.set_arduino_status,
         on_relay_change=app.handle_relay_change,
     )
@@ -49,6 +54,17 @@ def main():
         app.set_wiegand_status(False)
         print("Cảnh báo: pigpio chưa kết nối (chạy `sudo pigpiod`). Đầu đọc Wiegand bị tắt.")
 
+    # 4. Cảm biến cửa nối thẳng GPIO Pi
+    door_sensor = None
+    if door_from_gpio:
+        if pi.connected:
+            door_sensor = DoorSensorGPIO(
+                pi, DOOR_GPIO_PINS, on_door_change=app.handle_door_change,
+                closed_level=DOOR_CLOSED_LEVEL, debounce_ms=DOOR_DEBOUNCE_MS,
+            )
+        else:
+            print("❌ pigpio chưa kết nối: KHÔNG đọc được cảm biến cửa trên GPIO (chạy `sudo pigpiod`).")
+
     try:
         root.mainloop()
     except KeyboardInterrupt:
@@ -58,6 +74,8 @@ def main():
         arduino_bridge.stop()
         if reader:
             reader.cleanup()
+        if door_sensor:
+            door_sensor.cleanup()
         if pi.connected:
             pi.stop()
         print("Đã giải phóng tài nguyên và đóng ứng dụng.")

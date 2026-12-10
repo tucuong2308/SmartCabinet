@@ -40,6 +40,13 @@ WIEGAND_GPIO_0 = 23
 WIEGAND_GPIO_1 = 24
 WIEGAND_CHECK_PARITY = True   # Kiểm tra parity khung Wiegand 26-bit
 
+# Cảm biến cửa (reed) nối THẲNG vào GPIO Pi (số BCM). Danh sách rỗng [] = lấy cửa từ Arduino (DOOR=OPEN/CLOSED).
+# Khi có chân ở đây, dòng DOOR=... từ Arduino bị BỎ QUA: chân 3/4 của Mega không còn nối reed nên
+# Mega luôn báo DOOR=OPEN, nếu không bỏ qua thì nó ghi đè trạng thái thật từ Pi.
+DOOR_GPIO_PINS = [17, 27]     # SỬA theo chân bạn đã đấu (reed nối giữa GPIO và GND, KHÔNG nối 5V)
+DOOR_CLOSED_LEVEL = 0         # 0: reed thường mở (NO) – nam châm áp vào thì chân xuống LOW = đóng. Reed NC thì đặt 1
+DOOR_DEBOUNCE_MS = 150
+
 # Nếu biết chính xác tên thiết bị UHF (xem bằng `python3 -m evdev.evtest`), điền vào đây để không bắt nhầm bàn phím thật
 UHF_DEVICE_NAME = ""
 # Từ khóa dò tìm, theo THỨ TỰ ƯU TIÊN ("keyboard"/"usb" để cuối vì dễ trùng bàn phím thật)
