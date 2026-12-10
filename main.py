@@ -3,9 +3,10 @@ import tkinter as tk
 import pigpio
 
 from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE,
-                    DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS, ARDUINO_CLOSE_CMD)
+                    DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS, ARDUINO_CLOSE_CMD,
+                    DOOR_LAMP_GPIO, DOOR_LAMP_BLINK_AFTER_S, DOOR_LAMP_BLINK_PERIOD_S, DOOR_LAMP_ACTIVE_LEVEL)
 from gui import SmartCabinetApp
-from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO
+from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp
 
 
 def main():
@@ -22,10 +23,21 @@ def main():
     # vì Mega không còn nối reed sẽ luôn báo DOOR=OPEN và ghi đè trạng thái thật.
     door_from_gpio = bool(DOOR_GPIO_PINS)
 
+    # Đèn báo cửa (GPIO): sáng khi cửa mở, nhấp nháy khi mở quá lâu
+    door_lamp = None
+    if DOOR_LAMP_GPIO is not None and pi.connected:
+        door_lamp = DoorLamp(pi, DOOR_LAMP_GPIO, blink_after_s=DOOR_LAMP_BLINK_AFTER_S,
+                             blink_period_s=DOOR_LAMP_BLINK_PERIOD_S, active_level=DOOR_LAMP_ACTIVE_LEVEL)
+
+    def on_door(is_open):
+        app.handle_door_change(is_open)
+        if door_lamp:
+            door_lamp.set_open(is_open)
+
     # 1. Arduino Mega 2560 (30 cảm biến S1..S30, khóa, lệnh OPEN; cửa nếu không dùng GPIO)
     arduino_bridge = ArduinoSerialBridge(
         on_sensor_change=app.handle_sensor_change,
-        on_door_change=None if door_from_gpio else app.handle_door_change,
+        on_door_change=None if door_from_gpio else on_door,
         on_status_change=app.set_arduino_status,
         on_relay_change=app.handle_relay_change,
     )
@@ -58,7 +70,7 @@ def main():
     door_sensor = None
     if door_from_gpio:
         def on_gpio_door(is_open):
-            app.handle_door_change(is_open)
+            on_door(is_open)
             if not is_open:
                 arduino_bridge.send_command(ARDUINO_CLOSE_CMD)  # cửa đóng -> Mega khóa lại
 
@@ -81,6 +93,8 @@ def main():
             reader.cleanup()
         if door_sensor:
             door_sensor.cleanup()
+        if door_lamp:
+            door_lamp.cleanup()
         if pi.connected:
             pi.stop()
         print("Đã giải phóng tài nguyên và đóng ứng dụng.")

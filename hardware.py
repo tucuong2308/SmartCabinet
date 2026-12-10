@@ -207,6 +207,76 @@ class DoorSensorGPIO:
 
 
 # =====================================================================
+class DoorLamp:
+    """
+    Đèn báo cửa trên 1 chân GPIO (pigpio): cửa đóng -> tắt, cửa mở -> sáng,
+    cửa mở quá blink_after_s giây -> nhấp nháy cho tới khi đóng.
+    Chân GPIO chỉ cho ~16 mA ở 3.3V: LED nhỏ thì nối qua điện trở 220–330 Ω,
+    đèn lớn / đèn 12–24V thì đi qua transistor hoặc module relay.
+    """
+
+    def __init__(self, pi, gpio, blink_after_s=120, blink_period_s=0.5, active_level=1):
+        self.pi = pi
+        self.gpio = gpio
+        self.blink_after_s = blink_after_s
+        self.half_period = blink_period_s / 2
+        self.on_level = 1 if active_level else 0
+        self._cv = threading.Condition()
+        self._is_open = False
+        self._opened_at = None
+        self._running = True
+        self._lit = None
+
+        self.pi.set_mode(gpio, pigpio.OUTPUT)
+        self._write(False)
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _write(self, lit):
+        if lit == self._lit:
+            return
+        self._lit = lit
+        self.pi.write(self.gpio, self.on_level if lit else 1 - self.on_level)
+
+    def set_open(self, is_open):
+        with self._cv:
+            if is_open and not self._is_open:
+                self._opened_at = time.monotonic()
+            elif not is_open:
+                self._opened_at = None
+            self._is_open = bool(is_open)
+            self._cv.notify()
+
+    def _worker(self):
+        with self._cv:
+            while self._running:
+                try:
+                    if not self._is_open:
+                        self._write(False)
+                        self._cv.wait()
+                        continue
+                    remaining = self.blink_after_s - (time.monotonic() - self._opened_at)
+                    if remaining > 0:
+                        self._write(True)                 # mới mở: sáng liên tục
+                        self._cv.wait(remaining)
+                    else:
+                        self._write(not self._lit)        # mở quá lâu: nhấp nháy
+                        self._cv.wait(self.half_period)
+                except Exception as e:
+                    print(f"❌ [DOOR-LAMP] Lỗi ghi GPIO{self.gpio}: {e}")
+                    self._lit = None
+                    self._cv.wait(1.0)
+
+    def cleanup(self):
+        with self._cv:
+            self._running = False
+            self._cv.notify()
+        try:
+            self.pi.write(self.gpio, 1 - self.on_level)
+        except Exception:
+            pass
+
+
+# =====================================================================
 SENSOR_RE = re.compile(r"\b(S\d{1,2})\s*=\s*([01])\b")
 DOOR_RE = re.compile(r"\b(?:DOOR\s*=\s*)?(OPEN|CLOSED)\b")
 RELAY_RE = re.compile(r"\bRELAY\s*=\s*(ON|OFF)\b")
