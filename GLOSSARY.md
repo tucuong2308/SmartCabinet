@@ -48,7 +48,7 @@ _Avoid_: Mã thiết bị, tag
 _Avoid_: Scan RFID, quét tem
 
 **Phiên**:
-Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến 1 phút sau khi cửa đóng (**Người dùng** vẫn **Quẹt thiết bị** được trong 1 phút đó; cửa đã khóa, ai **Quẹt thẻ** trong 1 phút đó, kể cả chính **Người dùng**, là mở **Phiên** mới); quá 5 phút mà cửa chưa đóng thì **Phiên** vẫn tiếp tục nhưng đã NG. Không **Quẹt thiết bị** nào thì coi như **Người dùng** không mượn, không trả gì. Cửa đang mở thì không ai **Quẹt thẻ** được, kể cả chính **Người dùng**; đóng cửa rồi **Quẹt thẻ** là mở **Phiên** mới.
+Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến 1 phút sau khi cửa đóng (trong 1 phút đó **Người dùng** chỉ còn **Mượn** được, không **Trả** được; cửa đã khóa, ai **Quẹt thẻ** trong 1 phút đó, kể cả chính **Người dùng**, là mở **Phiên** mới); quá 5 phút mà cửa chưa đóng thì **Phiên** vẫn tiếp tục nhưng đã NG. Không **Quẹt thiết bị** nào thì coi như **Người dùng** không mượn, không trả gì. Cửa đang mở thì không ai **Quẹt thẻ** được, kể cả chính **Người dùng**; đóng cửa rồi **Quẹt thẻ** là mở **Phiên** mới.
 _Avoid_: Session, lượt
 
 **Mượn**:
