@@ -115,13 +115,13 @@ def _parse_item(item):
     }
 
 
-def _locate(items):
+def _assign_cells(items):
     """Gán cho mỗi thiết bị "cell" = (tầng, số Ô) theo Cabinet_Slot, hoặc None nếu nằm "ngoài sơ đồ"."""
     placement = place_devices(items)
     for layer in placement.layers:
         for cell in layer.cells:
-            if cell.item is not None:
-                cell.item["cell"] = (layer.number, cell.number)
+            if cell.device is not None:
+                cell.device["cell"] = (layer.number, cell.number)
     for item in placement.outside:
         item["cell"] = None
     for problem in placement.problems:
@@ -149,7 +149,7 @@ def fetch_cabinet_data(cabinet_id):
         if body is None:
             return [], [], "Máy chủ trả dữ liệu thiết bị không hợp lệ!", ""
         items_data = [_parse_item(it) for it in _extract_list(body)]
-        _locate(items_data)
+        _assign_cells(items_data)
 
     if not items_data:
         warnings.append(f"Không có thiết bị nào trong tủ {cabinet_id}!")

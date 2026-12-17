@@ -14,7 +14,7 @@ import api_service
 import storage
 import ui_icons
 from outbox import DROP, RETRY, Outbox
-from cabinet_layout import GRID_SUBCOLS, GRID_SUBROWS, Shape, place_devices
+from cabinet_layout import GRID_SUBCOLS, GRID_SUBROWS, place_devices
 from session_logic import BORROW as ACTION_BORROW, RETURN as ACTION_RETURN, SessionLogic, status_after
 
 ACTION_LABEL = {ACTION_BORROW: "MƯỢN", ACTION_RETURN: "TRẢ"}
@@ -201,6 +201,7 @@ class SmartCabinetApp:
         self._outbox_timer = None
         self.user_borrowed_count = 0
         self._card_list = []     # các ô theo đúng thứ tự trên lưới
+        self._hidden_cards = []  # thiết bị "ngoài sơ đồ": không vẽ, nhưng vẫn quẹt Mượn / Trả được
         self._grid_sig = None    # "chữ ký" bố cục lưới; giống nhau -> cập nhật tại chỗ, không vẽ lại
         self._blink_on = True
         self.session_timer = None
@@ -752,7 +753,8 @@ class SmartCabinetApp:
     def _sync_devices(self):
         """Đưa danh sách thiết bị (DB) đang hiển thị vào logic Phiên."""
         self.session.set_devices(
-            [dict(card["data"], borrower=_requester(card["data"])) for card in self._card_list])
+            [dict(card["data"], borrower=_requester(card["data"]))
+             for card in self._card_list + self._hidden_cards])
 
     def _on_relay(self, is_on):
         # Arduino tự khóa lại vì không ai mở cửa -> kết thúc phiên ngay để quét lại được
@@ -1081,6 +1083,8 @@ class SmartCabinetApp:
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
 
     def _paint_card(self, card):
+        if card["canvas"] is None:
+            return   # thiết bị "ngoài sơ đồ": không có ô trên màn hình
         item = card["data"]
         state = self._cell_state(item)
         # Không ghi chữ trạng thái (Available / NG ...) - chỉ dùng màu ô
@@ -1141,7 +1145,7 @@ class SmartCabinetApp:
         cv.create_text(tx, h / 2, text=self._fit_text(label, self._cell_font, w - tx - 6), anchor="w",
                        font=self._cell_font, fill=fg)
 
-    def _draw_empty_slot(self, cv, number, event):
+    def _draw_empty_cell(self, cv, number, event):
         """Ô có trong sơ đồ nhưng DB chưa có thiết bị: viền nét đứt, có số, không tên."""
         w, h = event.width, event.height
         cv.delete("all")
@@ -1199,12 +1203,13 @@ class SmartCabinetApp:
         for widget in self.left_panel.winfo_children():
             widget.destroy()
         self._card_list = []
+        self._hidden_cards = []
         self._grid_sig = None
         self.cards.clear()
 
     def _index_cards(self):
         self.cards.clear()
-        for card in self._card_list:
+        for card in self._card_list + self._hidden_cards:
             item = card["data"]
             if item.get("id"):
                 self.cards[item["id"]] = card
@@ -1212,27 +1217,16 @@ class SmartCabinetApp:
     def _layout_sections(self, items):
         """
         Xếp thiết bị DB vào Ô theo Cabinet_Slot (cabinet_layout.place_devices).
-        Trả về [(tên tầng, loại icon, tên nhóm, [(số Ô, hình dạng, item hoặc None)...], số hàng con)].
-        Thiết bị "ngoài sơ đồ" (Cabinet_Slot trống / sai dạng / trùng Ô) -> khối riêng sau 4 tầng, không có số Ô.
+        Trả về ([(tên tầng, loại icon, tên nhóm, [(số Ô, hình dạng, thiết bị hoặc None)...], số hàng con)],
+                 [thiết bị "ngoài sơ đồ"]). Thiết bị ngoài sơ đồ không hiện trên lưới.
         """
         placement = place_devices(items)
         sections = []
         for layer in placement.layers:
-            pairs = [(cell.number, cell.shape, cell.item) for cell in layer.cells]
-            kind, title = self._layer_info([c.item for c in layer.cells if c.item is not None], layer.number)
-            sections.append((f"LAYER {layer.number}", kind, title, pairs, GRID_SUBROWS))
-
-        if placement.outside:
-            cols = max(1, GRID_COLUMNS)
-            span = GRID_SUBCOLS // cols
-            pairs = []
-            for idx, it in enumerate(placement.outside):
-                r, c = divmod(idx, cols)
-                pairs.append((None, Shape(r * 3, c * span, 3, span), it))
-            kind, _ = self._layer_info(placement.outside)
-            n_rows = (len(placement.outside) + cols - 1) // cols
-            sections.append(("KHÁC", kind, "Ngoài sơ đồ", pairs, n_rows * 3))
-        return sections
+            cells = [(cell.number, cell.shape, cell.device) for cell in layer.cells]
+            kind, title = self._layer_info([c.device for c in layer.cells if c.device is not None], layer.number)
+            sections.append((f"LAYER {layer.number}", kind, title, cells, GRID_SUBROWS))
+        return sections, placement.outside
 
     def rebuild_device_and_lending_ui(self):
         """
@@ -1247,7 +1241,7 @@ class SmartCabinetApp:
                      fg=color, bg=CARD_BG, wraplength=450).pack(expand=True)
             self._sync_devices()   # lưới trống -> logic Phiên cũng không còn thiết bị nào
         else:
-            sections = self._layout_sections(self.items_data)
+            sections, outside = self._layout_sections(self.items_data)
             cells = [(sec[0], number, shape, it) for sec in sections for number, shape, it in sec[3]]
             placed = [it for *_, it in cells if it is not None]
             sig = tuple((layer, number, shape, it and (it.get("id"), it.get("name"), _device_label(it)))
@@ -1255,11 +1249,12 @@ class SmartCabinetApp:
             if sig == self._grid_sig and len(self._card_list) == len(placed):
                 for card, item in zip(self._card_list, placed):
                     card["data"] = item
-                self._index_cards()
             else:
                 self._clear_grid()
                 self._build_grid(sections)
                 self._grid_sig = sig
+            self._hidden_cards = [{"canvas": None, "data": it} for it in outside]
+            self._index_cards()
             self._sync_devices()   # đưa danh sách thiết bị mới vào logic Phiên, tính lại các ô
             self._repaint_all_cards()
 
@@ -1273,7 +1268,7 @@ class SmartCabinetApp:
         -> vẽ được cả ô thường (2x3), ô đứng (laptop) và ô thấp (3 tai nghe chồng dọc) như bản vẽ.
         """
         unit_h = (CELL_HEIGHT + 4) / 3   # 1 hàng ô thường = 3 hàng con
-        for i, (layer_name, kind, subtitle, pairs, n_subrows) in enumerate(sections):
+        for i, (layer_name, kind, subtitle, cells, n_subrows) in enumerate(sections):
             if i:
                 tk.Frame(self.left_panel, bg=DIVIDER, height=1).pack(fill=tk.X, pady=3)
             row = tk.Frame(self.left_panel, bg=CARD_BG)
@@ -1300,12 +1295,12 @@ class SmartCabinetApp:
             for r in range(n_subrows):
                 grid_f.rowconfigure(r, weight=1, uniform="subrow")
 
-            for number, shape, item in pairs:
+            for number, shape, item in cells:
                 cv = tk.Canvas(grid_f, width=1, height=1, bg=CARD_BG, highlightthickness=0)
                 cv.grid(row=shape.row, column=shape.col, rowspan=shape.rowspan, columnspan=shape.colspan,
                         padx=2, pady=2, sticky="nsew")
                 if item is None:
-                    cv.bind("<Configure>", lambda e, c=cv, n=number: self._draw_empty_slot(c, n, e))
+                    cv.bind("<Configure>", lambda e, c=cv, n=number: self._draw_empty_cell(c, n, e))
                     continue
                 card = {"canvas": cv, "data": item, "kind": ui_icons.device_kind(item),
                         "label": _device_label(item), "number": number}

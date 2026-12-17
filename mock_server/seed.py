@@ -2,7 +2,7 @@
 Dữ liệu mẫu cho server giả lập: thiết bị của tủ thật và vài nhân viên.
 
 Vị trí ghi ở cột Cabinet_Slot dạng `Lx-S0y` (tầng x, Ô số y trong tầng), như DB thật; tem RFID là chuỗi giả
-"RFID" + số thứ tự. Thiết bị cuối cùng không có Cabinet_Slot: hiện ở khu "ngoài sơ đồ".
+"RFID" + số thứ tự. Thiết bị cuối cùng không có Cabinet_Slot: "ngoài sơ đồ", không hiện trên lưới.
 """
 CABINET = "SmartCabinet1"
 

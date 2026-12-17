@@ -149,7 +149,6 @@ FONT_NOTICE_TITLE = (FONT_FAMILY, 16, "bold")
 FONT_NOTICE_TEXT = (FONT_FAMILY, 10, "bold")
 
 # --- BỐ CỤC ---
-GRID_COLUMNS = 4              # Số ô mỗi hàng của khu "ngoài sơ đồ" (4 tầng xếp theo Cabinet_Slot, cabinet_layout.py)
 RIGHT_PANEL_WIDTH = 380       # Cột phải (Overview / Borrowing List / Notice)
 BORROW_LIST_ROWS = 6          # Số dòng hiện trên màn chính; xem hết bằng "View All"
 # Tên nhóm của từng tầng (bỏ trống -> tự đoán theo loại thiết bị). VD: {1: "Headset", 4: "Laptop & Others"}

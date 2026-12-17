@@ -10,7 +10,7 @@ def cell_of(placement, item):
     """(tầng, số Ô) mà thiết bị được xếp vào, hoặc None nếu nằm ngoài sơ đồ."""
     for layer in placement.layers:
         for cell in layer.cells:
-            if cell.item is item:
+            if cell.device is item:
                 return layer.number, cell.number
     assert item in placement.outside
     return None
@@ -36,8 +36,8 @@ def test_layers_1_to_3_have_8_Ô_and_layer_4_has_9():
 def test_empty_Ô_are_listed_without_a_device():
     a = dev("L1-S02")
     p = place_devices([a])
-    assert [c.item is a for c in p.layers[0].cells] == [False, True] + [False] * 6
-    assert all(c.item is None for layer in p.layers[1:] for c in layer.cells)
+    assert [c.device is a for c in p.layers[0].cells] == [False, True] + [False] * 6
+    assert all(c.device is None for layer in p.layers[1:] for c in layer.cells)
 
 
 def test_layer_1_to_3_rows_are_Ô_1_4_on_top_and_5_8_below():
@@ -59,7 +59,7 @@ def test_bad_Cabinet_Slot_goes_outside_the_layout_with_a_problem():
     p = place_devices(bad)
     assert p.outside == bad
     assert len(p.problems) == len(bad)
-    assert all(c.item is None for layer in p.layers for c in layer.cells)
+    assert all(c.device is None for layer in p.layers for c in layer.cells)
 
 
 def test_two_devices_in_one_Ô_first_in_DB_order_wins():

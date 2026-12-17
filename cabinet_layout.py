@@ -17,9 +17,9 @@ LAYER_COUNT = 4
 # Vị trí của 1 Ô trong lưới ô con của tầng: hàng con, cột con, số hàng con, số cột con
 Shape = namedtuple("Shape", "row col rowspan colspan")
 # 1 Ô trên sơ đồ: số Ô, hình dạng, thiết bị (None = Ô trống)
-Cell = namedtuple("Cell", "number shape item")
+Cell = namedtuple("Cell", "number shape device")
 Layer = namedtuple("Layer", "number cells")
-# layers: 4 tầng theo thứ tự; outside: thiết bị "ngoài sơ đồ"; problems: lý do từng thiết bị ra ngoài sơ đồ
+# layers: 4 tầng theo thứ tự; outside: thiết bị "ngoài sơ đồ" (không vẽ trên lưới); problems: lý do ra ngoài sơ đồ
 Placement = namedtuple("Placement", "layers outside problems")
 
 
@@ -38,12 +38,12 @@ def _layer4_shapes():
 
 LAYER_SHAPES = {1: _grid_shapes(), 2: _grid_shapes(), 3: _grid_shapes(), 4: _layer4_shapes()}
 
-_SLOT_RE = re.compile(r"L(\d+)-S(\d+)")
+_CABINET_SLOT_RE = re.compile(r"L(\d+)-S(\d+)")
 
 
 def parse_cabinet_slot(value):
     """'L2-S03' / 'l2 - s3' -> (2, 3). Sai dạng hoặc ngoài phạm vi của tầng -> None."""
-    m = _SLOT_RE.fullmatch(re.sub(r"\s+", "", str(value or "")).upper())
+    m = _CABINET_SLOT_RE.fullmatch(re.sub(r"\s+", "", str(value or "")).upper())
     if not m:
         return None
     layer, number = int(m.group(1)), int(m.group(2))
