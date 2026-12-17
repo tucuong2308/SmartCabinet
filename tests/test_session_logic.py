@@ -117,3 +117,15 @@ def test_invalid_saved_state_is_not_restored(bad):
     logic = make()
     assert not logic.restore(bad)
     assert not logic.in_session
+
+
+def test_door_opening_after_a_restart_during_the_countdown_gets_a_fresh_5_minutes():
+    clock = Clock()
+    logic = opened(clock)
+    assert logic.door_changed(False) == "countdown"
+    restored = make(clock)
+    assert restored.restore(json.loads(json.dumps(logic.snapshot())))
+    assert restored.countdown_remaining == 60
+    assert restored.door_changed(True) == "opened" and restored.countdown_remaining is None
+    assert wait(restored, clock, 299) == []
+    assert wait(restored, clock, 2) == ["door_alarm"]

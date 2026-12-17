@@ -798,6 +798,7 @@ class SmartCabinetApp:
         if decision == "opened":
             self._cancel_unlock_timer()
             self._persist_pending()
+            self._reset_session_timer()   # cửa mở (cả khi mở lại lúc đếm ngược): nhắc đóng cửa nếu để lâu
             if self.banner_timer is not None and self._banner_reminds_door:
                 self._cancel_banner()    # banner quẹt còn nhắc mở cửa: cửa đã mở, bỏ ngay
             self.render_action_panel()   # bỏ nhắc mở cửa trên ô NOTICE
@@ -808,7 +809,7 @@ class SmartCabinetApp:
                 self._cancel_banner()            # cảnh báo cửa ưu tiên hơn mọi banner đang hiện
                 self.render_action_panel()
         elif decision == "countdown":
-            # Tủ đã khóa: Phiên còn 1 phút đếm ngược (chỉ Mượn bù được), hết giờ thì tự kết thúc
+            # Tủ đã khóa: Phiên còn 1 phút đếm ngược (chỉ Mượn được), hết giờ thì tự kết thúc
             storage.audit("DOOR_CLOSED_COUNTDOWN", cabinet=self.selected_cabinet,
                           user=(self.current_user or {}).get("code"))
             self._cancel_session_timer()
@@ -861,7 +862,7 @@ class SmartCabinetApp:
             self._show_banner(f"⚠️ [{name}] đã ghi {ACTION_LABEL[decision.action]} trong Phiên này.\n"
                               f"Muốn đổi lại: đóng cửa, chờ hết đếm ngược rồi Quẹt thẻ mở Phiên mới.",
                               NOTICE_TITLE_FG, 3500)
-        elif decision.reason == "return_in_countdown":
+        elif decision.reason == "return_after_close":
             name = (decision.device or {}).get("name", "N/A")
             self._show_banner(f"⚠️ [{name}] đang được mượn - tủ đã khóa, không TRẢ được lúc này.\n"
                               f"Muốn trả, hãy Quẹt thẻ mở Phiên mới.", NOTICE_TITLE_FG, 3500)
@@ -1042,11 +1043,7 @@ class SmartCabinetApp:
         user = self.current_user or {}
 
         body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
-        tk.Button(
-            head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
-            activebackground=ACCENT_BLUE, activeforeground=WHITE,
-            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
-        ).pack(side=tk.RIGHT)
+        self._finish_button(head)
 
         tk.Label(
             body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})"
@@ -1061,16 +1058,20 @@ class SmartCabinetApp:
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Xong thì đóng cửa tủ: Phiên kết thúc khi hết đếm ngược.", bg, text_fg, dot)
 
-    def _render_countdown(self):
-        """Cửa đã đóng, tủ đã khóa: Phiên còn đếm ngược, chỉ Mượn bù được."""
-        bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
-        user = self.current_user or {}
-        body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
+    def _finish_button(self, head):
+        """Nút HOÀN TẤT ở hàng tiêu đề ô NOTICE (Phiên đang mở)."""
         tk.Button(
             head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
             activebackground=ACCENT_BLUE, activeforeground=WHITE,
             relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
         ).pack(side=tk.RIGHT)
+
+    def _render_countdown(self):
+        """Cửa đã đóng, tủ đã khóa: Phiên còn đếm ngược, chỉ Mượn được."""
+        bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
+        user = self.current_user or {}
+        body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
+        self._finish_button(head)
         tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Tủ đã khóa",
                  font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w").pack(fill=tk.X, pady=(0, 2))
         self.lbl_countdown = tk.Label(body, text="", font=(FONT_FAMILY, 14, "bold"), bg=bg, fg=NOTICE_HEAD_FG,
@@ -1086,7 +1087,7 @@ class SmartCabinetApp:
 
     def _update_countdown_label(self):
         remaining = self.session.countdown_remaining
-        lbl = getattr(self, "lbl_countdown", None)
+        lbl = self.lbl_countdown
         if remaining is None or lbl is None or not lbl.winfo_exists():
             return
         lbl.config(text=f"⏳ Phiên kết thúc sau {remaining // 60}:{remaining % 60:02d}")
@@ -1096,11 +1097,7 @@ class SmartCabinetApp:
         bg = PENDING_BG
         user = self.current_user or {}
         body, head = self._notice_frame(bg, bg, WHITE, WHITE, title="Door not closed", symbol="alarm")
-        tk.Button(
-            head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
-            activebackground=ACCENT_BLUE, activeforeground=WHITE,
-            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
-        ).pack(side=tk.RIGHT)
+        self._finish_button(head)
         tk.Label(body, text=f"Cửa tủ mở quá {_door_limit_minutes()} phút! Vui lòng đóng cửa ngay.",
                  font=(FONT_FAMILY, 12, "bold"), bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)

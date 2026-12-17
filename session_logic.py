@@ -83,7 +83,7 @@ class SessionLogic:
         Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
         (có lỗi cửa) và mở Phiên mới cho chính người đó.
       - Cửa đóng (sau khi đã mở): tủ khóa, Phiên còn đếm ngược countdown_s (1 phút). Trong lúc đếm ngược chỉ
-        Mượn được, quẹt thiết bị đang được mượn bị từ chối (return_in_countdown). Mốc 5 phút xét tại lúc cửa đóng.
+        Mượn được, quẹt thiết bị đang được mượn bị từ chối (return_after_close). Mốc 5 phút xét tại lúc cửa đóng.
       - Phiên kết thúc khi hết đếm ngược, khi người khác Quẹt thẻ (cửa đã đóng), HOÀN TẤT, hoặc hết giờ mở khóa
         mà cửa chưa mở.
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
@@ -112,6 +112,7 @@ class SessionLogic:
         self._door_deadline = None
         # Hết đếm ngược sau khi đóng cửa (clock). Khôi phục sau khi khởi động lại: đếm lại đủ countdown_s.
         self._countdown_deadline = None
+        self._door_left_s = None        # thời gian còn lại tới mốc 5 phút lúc cửa đóng (cửa mở lại thì tính tiếp)
         if user and counting_down:
             self._countdown_deadline = self._clock() + self.countdown_s
         elif user and door_opened:
@@ -182,7 +183,8 @@ class SessionLogic:
     def card_swiped(self, card_code):
         """
         Quẹt thẻ (chưa xác thực). Trả về:
-          verify        : không có Phiên, hoặc người khác quẹt -> lớp ngoài xác thực thẻ; hợp lệ thì
+          verify        : không có Phiên, người khác quẹt, hoặc bất kỳ ai quẹt lúc đang đếm ngược sau khi đóng cửa
+                          -> lớp ngoài xác thực thẻ; hợp lệ thì
                           (nếu đang có Phiên) end("other_card") rồi open(user)
           extend        : cùng người, trước mốc -> gia hạn thêm door_limit_s, khóa còn hút
           extend_unlock : như extend, và gửi lại lệnh mở khóa (khóa đã nhả / chưa biết)
@@ -193,6 +195,11 @@ class SessionLogic:
         code = _norm(card_code)
         if not self.in_session:
             return "close_door_first" if self._door_is_open else "verify"
+        if self._countdown_deadline is not None:
+            # Cửa đã đóng, tủ đã khóa: Quẹt thẻ (của ai cũng được) mở Phiên mới, không gia hạn
+            if self._takeover_swipe_at is None:
+                self._takeover_swipe_at = self._clock()
+            return "verify"
         if code == _norm(self._user.get("card_code")):
             if self._door_ng_at_time(self._clock()):
                 return "renew" if self._relay_on else "renew_unlock"
@@ -294,9 +301,12 @@ class SessionLogic:
             return "no_session"
         if is_open:
             if self._countdown_deadline is not None:
-                self._countdown_deadline = None    # cửa lại mở trong lúc đếm ngược: Phiên tiếp tục như cửa mở
-                if self._door_ng_at is None:
-                    self._restart_door_deadline()
+                # cửa lại mở trong lúc đếm ngược: Phiên tiếp tục như cửa mở, mốc 5 phút tính tiếp phần còn lại
+                self._countdown_deadline = None
+                if self._door_ng_at is None and self._door_left_s is not None:
+                    self._door_deadline = self._clock() + self._door_left_s
+                elif self._door_ng_at is None:
+                    self._restart_door_deadline()   # Phiên khôi phục sau khởi động lại: tính lại 5 phút
             elif not self._door_opened:
                 self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
             self._door_opened = True
@@ -306,6 +316,7 @@ class SessionLogic:
         # Mốc 5 phút xét tại lúc cửa đóng, thời gian đếm ngược không tính
         if self._door_ng_at is None and self._door_ng_at_time(self._clock()):
             self._door_ng_at = self._door_deadline
+        self._door_left_s = self._door_deadline - self._clock() if self._door_ng_at is None else None
         self._door_deadline = None
         self._countdown_deadline = self._clock() + self.countdown_s
         return "countdown"
@@ -360,7 +371,8 @@ class SessionLogic:
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
                           door_opened=bool(state.get("door_opened")),
                           door_not_closed=bool(state.get("door_not_closed")),
-                          counting_down=bool(state.get("counting_down")))
+                          # cửa đang mở lúc khởi động: Phiên tiếp tục như cửa mở, không đếm ngược
+                          counting_down=bool(state.get("counting_down")) and not self._door_is_open)
         self._before = {r["tag"]: (self._by_tag[r["tag"]]["status"], self._by_tag[r["tag"]].get("borrower"))
                         for r in self._rows if r.get("tag") in self._by_tag}
         for dev in self._by_tag.values():
@@ -376,7 +388,7 @@ class SessionLogic:
         Lý do từ chối: no_session, unknown_tag, repeat_read,
           already_scanned: thiết bị đã được quẹt trong Phiên này (mỗi Thiết bị chỉ một lần mỗi Phiên);
                            action là lượt đã ghi, để lớp ngoài báo lại cho Người dùng.
-          return_in_countdown: cửa đã đóng, đang đếm ngược -> chỉ Mượn được; muốn Trả phải Quẹt thẻ mở Phiên mới.
+          return_after_close: cửa đã đóng, đang đếm ngược -> chỉ Mượn được; muốn Trả phải Quẹt thẻ mở Phiên mới.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
@@ -396,7 +408,7 @@ class SessionLogic:
             action = BORROW if done["kind"] == ROW_BORROW else RETURN
             return ScanDecision(False, "already_scanned", action=action, device=dict(dev))
         if self._countdown_deadline is not None and dev["status"] != "available":
-            return ScanDecision(False, "return_in_countdown", action=RETURN, device=dict(dev))
+            return ScanDecision(False, "return_after_close", action=RETURN, device=dict(dev))
         self._before.setdefault(tag, (dev["status"], dev.get("borrower")))
         if dev["status"] == "available":
             action, row = BORROW, self._device_row(ROW_BORROW, dev)

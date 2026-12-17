@@ -3,7 +3,7 @@ Test theo thao tác, đầu cuối, bản chỉ RFID: Quẹt thẻ -> cửa -> Q
 (server giả lập). Tủ không có Cảm biến ô: Mượn / Trả chỉ dựa vào lượt Quẹt thiết bị.
 
 Mỗi Phiên chạy trên dữ liệu đọc lại từ server (như gui.py làm sau mỗi Phiên), nên các Phiên nối tiếp nhau
-kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #17.
+kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #15.
 """
 import os
 import threading
@@ -345,7 +345,7 @@ def test_returning_during_the_countdown_is_refused(cab):
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
     cab.swipe(CARD_A); cab.door_open(); cab.close_door()
     decision = cab.scan("RFID0001")
-    assert not decision.accepted and decision.reason == "return_in_countdown"
+    assert not decision.accepted and decision.reason == "return_after_close"
     assert cab.logic.device("RFID0001")["status"] == "borrowed"
     cab.wait(60)
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("open", None, CODE_A, "")]
@@ -386,6 +386,45 @@ def test_restart_during_the_countdown_resumes_it(cab):
     assert fresh.device_scanned("RFID0002").accepted
     cab.wait(60)
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, "")]
+
+
+def test_restart_during_the_countdown_with_the_door_open_keeps_the_Phiên_open(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    state = cab.logic.snapshot()
+
+    fresh = SessionLogic(clock=cab.clock, wall_clock=cab._wall)
+    cab.logic = fresh
+    cab.reload()
+    fresh.door_changed(True)                         # lúc khởi động cửa đang mở
+    assert fresh.restore(state)
+    assert fresh.countdown_remaining is None
+    assert cab.wait(120) is None and fresh.in_session
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+
+
+def test_same_person_swiping_during_the_countdown_starts_a_new_Phiên(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    cab.logic.relay_changed(False)                   # tủ đã khóa
+    cab.wait(10)
+    assert cab.swipe(CARD_A) == "verify"             # không gia hạn: Phiên cũ kết thúc, Phiên mới mở
+    assert cab.logic.countdown_remaining is None and not cab.logic.waiting_for_door
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+    cab.door_open()
+    assert cab.scan("RFID0001").action == "RETURN"   # Phiên mới: Trả được
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("return", "RFID0001", CODE_A, "")]
+
+
+def test_door_reopened_during_the_countdown_keeps_the_time_already_used(cab):
+    cab.swipe(CARD_A); cab.door_open()
+    cab.wait(200)
+    cab.close_door(); cab.wait(10)
+    assert cab.door_open() is None and cab.logic.countdown_remaining is None
+    assert cab.wait(99) is None
+    assert cab.wait(2) == "door_alarm"               # 200 s + 101 s cửa mở: quá 5 phút
+    cab.close()
+    assert rows(cab) == [("open", None, CODE_A, DNC)]
 
 
 # =========================================================================== khởi động lại / mất mạng
