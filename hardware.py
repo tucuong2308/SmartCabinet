@@ -277,6 +277,86 @@ class DoorLamp:
 
 
 # =====================================================================
+class RimLock:
+    """
+    Khóa rim lock qua module relay trên 1 chân GPIO (pigpio), chạy song song với khóa của Arduino Mega:
+      - unlock(): quẹt thẻ hợp lệ -> nhả khóa, GIỮ nhả tới khi cửa đóng.
+      - set_door_open(False): cửa đóng (DoorSensorGPIO chỉ báo đóng khi TẤT CẢ reed đều đóng) -> khóa ngay.
+      - Nhả mà không ai mở cửa trong unlock_timeout_s -> khóa lại (như Mega tự khóa sau 10 s).
+      - Khởi động và thoát app: khóa.
+    active_level: 1 nếu relay kích mức HIGH, 0 nếu module relay kích mức LOW.
+    """
+
+    def __init__(self, pi, gpio, active_level=1, unlock_timeout_s=10):
+        self.pi = pi
+        self.gpio = gpio
+        self.on_level = 1 if active_level else 0
+        self.unlock_timeout_s = unlock_timeout_s
+        self._cv = threading.Condition()
+        self._unlocked = False
+        self._door_open = False
+        self._door_opened_since_unlock = False
+        self._unlocked_at = None
+        self._running = True
+
+        self.pi.set_mode(gpio, pigpio.OUTPUT)
+        self._write(False)
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    @property
+    def unlocked(self):
+        return self._unlocked
+
+    def _write(self, unlocked):
+        self._unlocked = unlocked
+        self.pi.write(self.gpio, self.on_level if unlocked else 1 - self.on_level)
+
+    def unlock(self):
+        with self._cv:
+            self._write(True)
+            self._unlocked_at = time.monotonic()
+            self._door_opened_since_unlock = self._door_open
+            print(f"🔓 [RIM-LOCK] Nhả khóa (GPIO{self.gpio})")
+            self._cv.notify()
+
+    def set_door_open(self, is_open):
+        with self._cv:
+            self._door_open = bool(is_open)
+            if is_open:
+                self._door_opened_since_unlock = True
+            elif self._unlocked:
+                self._write(False)          # cửa đóng hẳn -> khóa lại
+                print(f"🔒 [RIM-LOCK] Cửa đóng -> khóa (GPIO{self.gpio})")
+            self._cv.notify()
+
+    def _worker(self):
+        with self._cv:
+            while self._running:
+                try:
+                    if not self._unlocked or self._door_opened_since_unlock:
+                        self._cv.wait()
+                        continue
+                    remaining = self.unlock_timeout_s - (time.monotonic() - self._unlocked_at)
+                    if remaining > 0:
+                        self._cv.wait(remaining)
+                    else:
+                        self._write(False)  # không ai mở cửa -> khóa lại
+                        print(f"🔒 [RIM-LOCK] {self.unlock_timeout_s}s không mở cửa -> khóa (GPIO{self.gpio})")
+                except Exception as e:
+                    print(f"❌ [RIM-LOCK] Lỗi ghi GPIO{self.gpio}: {e}")
+                    self._cv.wait(1.0)
+
+    def cleanup(self):
+        with self._cv:
+            self._running = False
+            self._cv.notify()
+        try:
+            self._write(False)
+        except Exception:
+            pass
+
+
+# =====================================================================
 SENSOR_RE = re.compile(r"\b(S\d{1,2})\s*=\s*([01])\b")
 DOOR_RE = re.compile(r"\b(?:DOOR\s*=\s*)?(OPEN|CLOSED)\b")
 RELAY_RE = re.compile(r"\bRELAY\s*=\s*(ON|OFF)\b")
