@@ -20,9 +20,10 @@ ADMIN_CARD_CODES = []
 # --- CẤU HÌNH THỜI GIAN PHIÊN (ms) ---
 SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
 PENDING_REMIND_MS = 10000     # Chu kỳ nhắc khi còn ô đỏ / cửa chưa đóng
-# Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> tự kết thúc phiên để quét thẻ lại được
-# (Arduino tự khóa lại sau 10 s; giá trị này là lưới an toàn phía Pi)
-DOOR_UNLOCK_TIMEOUT_MS = 15000
+# Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> khóa lại, tự kết thúc phiên để quét thẻ lại được.
+# Rim lock giữ nhả đúng khoảng này. Khóa của Mega vẫn tự khóa sau 10 s (UNLOCK_TIMEOUT_MS trong firmware):
+# khi có Mega, nó báo RELAY=OFF lúc 10 s và Phiên kết thúc sớm hơn.
+DOOR_UNLOCK_TIMEOUT_MS = 50000
 UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng phần cứng
 
 # --- LƯU TRẠNG THÁI & NHẬT KÝ ---
@@ -52,11 +53,12 @@ DOOR_LAMP_BLINK_AFTER_S = 120  # 2 phút
 DOOR_LAMP_BLINK_PERIOD_S = 0.5 # một chu kỳ sáng + tắt
 DOOR_LAMP_ACTIVE_LEVEL = 1     # 1: mức HIGH làm đèn sáng; module relay kích mức thấp thì đặt 0
 # Khóa rim lock qua relay trên GPIO Pi, chạy SONG SONG với khóa của Mega (Pi vẫn gửi OPEN/CLOSED cho Mega).
-# Quẹt thẻ hợp lệ (gửi được OPEN cho Mega) -> nhả khóa, giữ tới khi cửa đóng (cả 2 reed DOOR_GPIO_PINS đều đóng).
+# Không cần Arduino: mất Arduino thì tủ vẫn mở bằng rim lock.
+# Quẹt thẻ hợp lệ -> nhả khóa, giữ tới khi cửa đóng (cả 2 reed DOOR_GPIO_PINS đều đóng).
 # None = không dùng rim lock.
 RIM_LOCK_GPIO = 18
 RIM_LOCK_ACTIVE_LEVEL = 1      # 1: relay kích mức HIGH; module relay kích mức thấp thì đặt 0
-RIM_LOCK_UNLOCK_TIMEOUT_S = 10 # nhả khóa mà không ai mở cửa trong N giây -> khóa lại (như Mega)
+RIM_LOCK_UNLOCK_TIMEOUT_S = DOOR_UNLOCK_TIMEOUT_MS / 1000   # nhả mà không ai mở cửa -> khóa lại (sửa ở trên)
 
 # Nếu biết chính xác tên thiết bị UHF (xem bằng `python3 -m evdev.evtest`), điền vào đây để không bắt nhầm bàn phím thật
 UHF_DEVICE_NAME = ""
