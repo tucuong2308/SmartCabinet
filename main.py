@@ -4,9 +4,10 @@ import pigpio
 
 from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE,
                     DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS, ARDUINO_CLOSE_CMD,
-                    DOOR_LAMP_GPIO, DOOR_LAMP_BLINK_AFTER_S, DOOR_LAMP_BLINK_PERIOD_S, DOOR_LAMP_ACTIVE_LEVEL)
+                    DOOR_LAMP_GPIO, DOOR_LAMP_BLINK_AFTER_S, DOOR_LAMP_BLINK_PERIOD_S, DOOR_LAMP_ACTIVE_LEVEL,
+                    ARDUINO_OPEN_CMD, RIM_LOCK_GPIO, RIM_LOCK_ACTIVE_LEVEL, RIM_LOCK_UNLOCK_TIMEOUT_S)
 from gui import SmartCabinetApp
-from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp
+from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp, RimLock
 
 
 def main():
@@ -29,7 +30,18 @@ def main():
         door_lamp = DoorLamp(pi, DOOR_LAMP_GPIO, blink_after_s=DOOR_LAMP_BLINK_AFTER_S,
                              blink_period_s=DOOR_LAMP_BLINK_PERIOD_S, active_level=DOOR_LAMP_ACTIVE_LEVEL)
 
+    # Khóa rim lock (GPIO, relay): nhả khi quẹt thẻ hợp lệ, khóa khi cửa đóng (cả 2 reed đều đóng)
+    rim_lock = None
+    if RIM_LOCK_GPIO is not None:
+        if pi.connected:
+            rim_lock = RimLock(pi, RIM_LOCK_GPIO, active_level=RIM_LOCK_ACTIVE_LEVEL,
+                               unlock_timeout_s=RIM_LOCK_UNLOCK_TIMEOUT_S)
+        else:
+            print("❌ pigpio chưa kết nối: KHÔNG điều khiển được khóa rim lock (chạy `sudo pigpiod`).")
+
     def on_door(is_open):
+        if rim_lock:
+            rim_lock.set_door_open(is_open)   # khóa ngay khi cửa đóng, trước khi GUI xử lý
         app.handle_door_change(is_open)
         if door_lamp:
             door_lamp.set_open(is_open)
@@ -41,7 +53,14 @@ def main():
         on_status_change=app.set_arduino_status,
         on_relay_change=app.handle_relay_change,
     )
-    app.set_arduino_sender(arduino_bridge.send_command)
+    def send_command(cmd):
+        # Song song: chỉ nhả rim lock khi đã gửi được OPEN cho Mega (không gửi được thì GUI không mở Phiên)
+        ok = arduino_bridge.send_command(cmd)
+        if ok and cmd == ARDUINO_OPEN_CMD and rim_lock:
+            rim_lock.unlock()
+        return ok
+
+    app.set_arduino_sender(send_command)
     arduino_bridge.start()
 
     # 2. Đầu đọc UHF (evdev, có grab + tự kết nối lại).
@@ -95,6 +114,8 @@ def main():
             door_sensor.cleanup()
         if door_lamp:
             door_lamp.cleanup()
+        if rim_lock:
+            rim_lock.cleanup()
         if pi.connected:
             pi.stop()
         print("Đã giải phóng tài nguyên và đóng ứng dụng.")
