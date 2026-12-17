@@ -170,6 +170,12 @@ class SessionLogic:
                 cells.append(dev["sensor"])
         return cells
 
+    def returned_here(self, tag):
+        """Thiết bị `tag` đã quẹt Trả trong Phiên đang mở và có Ô: Ô của nó sáng vàng."""
+        dev = self._by_tag.get(tag)
+        return bool(dev and dev["sensor"]) and any(
+            r["kind"] == ROW_RETURN and r.get("tag") == tag for r in self._rows)
+
     def device(self, tag):
         """Thiết bị theo Tem (bản sao: status, borrower...), hoặc None."""
         dev = self._by_tag.get(tag)

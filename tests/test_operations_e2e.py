@@ -214,9 +214,8 @@ def test_opening_the_door_without_scanning_writes_an_open_row(cab):
     assert cab.history()[0]["borrowDate"] and cab.history()[0]["equipmentName"] is None
 
 
-
 # =========================================================================== Ô vàng khi Trả
-def o(cab, rfid):
+def cell_of(cab, rfid):
     return cab.logic.device(rfid)["sensor"]
 
 
@@ -225,12 +224,13 @@ def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
     cab.swipe(CARD_A); cab.door_open()
     assert cab.logic.return_cells == []
     cab.scan("RFID0001")
-    assert cab.logic.return_cells == [o(cab, "RFID0001")]          # vàng ngay khi quẹt Trả
+    assert cab.logic.return_cells == [cell_of(cab, "RFID0001")]          # vàng ngay khi quẹt Trả
+    assert cab.logic.returned_here("RFID0001") and not cab.logic.returned_here("RFID0002")
     cab.scan("RFID0003")                                             # Mượn: không vàng
     cab.scan("RFID0002")
-    assert cab.logic.return_cells == [o(cab, "RFID0001"), o(cab, "RFID0002")]
+    assert cab.logic.return_cells == [cell_of(cab, "RFID0001"), cell_of(cab, "RFID0002")]
     cab.close_door()
-    assert cab.logic.return_cells == [o(cab, "RFID0001"), o(cab, "RFID0002")]   # còn vàng lúc đếm ngược
+    assert cab.logic.return_cells == [cell_of(cab, "RFID0001"), cell_of(cab, "RFID0002")]   # còn vàng lúc đếm ngược
     cab.wait(60)
     assert not cab.logic.in_session and cab.logic.return_cells == []
 
@@ -239,9 +239,20 @@ def test_returning_a_device_without_an_Ô_is_recorded_without_a_yellow_cell(cab)
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0031"); cab.close()
     cab.swipe(CARD_A); cab.door_open()
     assert cab.scan("RFID0031").action == "RETURN"
-    assert cab.logic.return_cells == []
+    assert cab.logic.return_cells == [] and not cab.logic.returned_here("RFID0031")
     cab.close()
     assert rows(cab)[-1] == ("return", "RFID0031", CODE_A, "")
+
+
+def test_yellow_goes_away_when_the_door_was_never_opened(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
+    cab.swipe(CARD_A)
+    cab.scan("RFID0001")
+    assert cab.logic.return_cells == [cell_of(cab, "RFID0001")]
+    cab.logic.relay_changed(False); cab._end("door_not_opened")
+    assert cab.logic.return_cells == [] and not cab.logic.returned_here("RFID0001")
+    assert cab.logic.device("RFID0001")["status"] == "borrowed"
+
 
 # =========================================================================== lượt quẹt bị từ chối
 def test_the_reader_repeating_a_tag_within_5_seconds_is_ignored(cab):

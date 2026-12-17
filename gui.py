@@ -1072,8 +1072,8 @@ class SmartCabinetApp:
     # ================================================================ lưới thiết bị (Cabinet Layout)
     def _cell_state(self, item):
         """Một hàm duy nhất quyết định trạng thái hiển thị của ô."""
-        if item.get("sensor") and item["sensor"] in self.session.return_cells:
-            return CELL_RETURN_HERE   # Ô vàng: chỗ đặt thiết bị vừa Trả
+        if self.session.returned_here(item.get("id")):
+            return CELL_RETURN_HERE   # Ô vàng: chỗ đặt thiết bị vừa Trả (theo chính thiết bị, không theo tên Ô)
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
 
     def _paint_card(self, card):

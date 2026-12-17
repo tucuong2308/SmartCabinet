@@ -27,7 +27,7 @@ Một tủ khóa điện chứa nhiều **Ô**, mở bằng **Quẹt thẻ**.
 _Avoid_: Cabinet, ngăn tủ
 
 **Ô**:
-Vị trí cố định của đúng một **Thiết bị** trong **Tủ**.
+Vị trí cố định của đúng một **Thiết bị** trong **Tủ**. Quẹt **Trả** một **Thiết bị** thì **Ô** của nó sáng vàng trên màn hình (chỉ chỗ đặt) tới khi **Phiên** kết thúc.
 _Avoid_: Slot, ngăn
 
 **Thiết bị**:
