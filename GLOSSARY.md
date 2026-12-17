@@ -48,7 +48,7 @@ _Avoid_: Mã thiết bị, tag
 _Avoid_: Scan RFID, quét tem
 
 **Phiên**:
-Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến 1 phút sau khi cửa đóng (**Người dùng** vẫn **Quẹt thiết bị** được trong 1 phút đó), hoặc đến khi **Người dùng** khác **Quẹt thẻ**; quá 5 phút mà cửa chưa đóng thì **Phiên** vẫn tiếp tục nhưng đã NG. Không **Quẹt thiết bị** nào thì coi như **Người dùng** không mượn, không trả gì. Cửa đang mở thì **Người dùng** khác **Quẹt thẻ** không được nhận, phải đóng cửa rồi quẹt lại (Q44 trong `docs/grilling/2026-12-case-logic.md`).
+Khoảng thời gian từ khi một **Người dùng** **Quẹt thẻ** mở **Tủ** đến 1 phút sau khi cửa đóng (**Người dùng** vẫn **Quẹt thiết bị** được trong 1 phút đó; cửa đã khóa, ai **Quẹt thẻ** trong 1 phút đó, kể cả chính **Người dùng**, là mở **Phiên** mới); quá 5 phút mà cửa chưa đóng thì **Phiên** vẫn tiếp tục nhưng đã NG. Không **Quẹt thiết bị** nào thì coi như **Người dùng** không mượn, không trả gì. Cửa đang mở thì **Người dùng** khác **Quẹt thẻ** không được nhận, phải đóng cửa rồi quẹt lại (Q44 trong `docs/grilling/2026-12-case-logic.md`).
 _Avoid_: Session, lượt
 
 **Mượn**:
