@@ -387,7 +387,8 @@ class SmartCabinetApp:
             if not self.api_connected:
                 problems.append(("bad", "Server API mất kết nối"))
             if not self.arduino_connected:
-                problems.append(("bad", "Arduino Mega offline"))
+                # có rim lock thì tủ vẫn mở được khi mất Arduino: chỉ cảnh báo
+                problems.append(("warn" if RIM_LOCK_GPIO is not None else "bad", "Arduino Mega offline"))
             if not self.rfid_connected:
                 problems.append(("warn", "Đầu đọc UHF offline"))
             if not self.wiegand_connected:
@@ -730,7 +731,7 @@ class SmartCabinetApp:
             self.unlock_timer = None
 
     def _send_open(self, user=None):
-        """Gửi OPEN cho Arduino. Trả về False nếu KHÔNG gửi được (mất Serial) -> không được mở phiên."""
+        """Gửi OPEN cho Arduino và rim lock. Trả về False nếu KHÔNG mở được khóa nào -> không được mở phiên."""
         if not self.send_arduino_cmd:   # chạy không có Arduino (debug)
             return True
         if not self.send_arduino_cmd(ARDUINO_OPEN_CMD):
@@ -750,6 +751,8 @@ class SmartCabinetApp:
             self._end_door_not_opened()
 
     def _end_door_not_opened(self):
+        if self.send_arduino_cmd:
+            self.send_arduino_cmd(ARDUINO_CLOSE_CMD)   # khóa lại cả rim lock (nếu Mega tự khóa trước)
         self.end_session("door_not_opened")
         self._show_banner("🔒 Cửa chưa được mở nên tủ đã khóa lại.\nVui lòng quẹt thẻ lại.", NOTICE_TITLE_FG, 3500)
 

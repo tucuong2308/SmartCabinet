@@ -7,7 +7,7 @@ from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_
                     DOOR_LAMP_GPIO, DOOR_LAMP_BLINK_AFTER_S, DOOR_LAMP_BLINK_PERIOD_S, DOOR_LAMP_ACTIVE_LEVEL,
                     ARDUINO_OPEN_CMD, RIM_LOCK_GPIO, RIM_LOCK_ACTIVE_LEVEL, RIM_LOCK_UNLOCK_TIMEOUT_S)
 from gui import SmartCabinetApp
-from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp, RimLock
+from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp, RimLock, LockSender
 
 
 def main():
@@ -53,14 +53,9 @@ def main():
         on_status_change=app.set_arduino_status,
         on_relay_change=app.handle_relay_change,
     )
-    def send_command(cmd):
-        # Song song: chỉ nhả rim lock khi đã gửi được OPEN cho Mega (không gửi được thì GUI không mở Phiên)
-        ok = arduino_bridge.send_command(cmd)
-        if ok and cmd == ARDUINO_OPEN_CMD and rim_lock:
-            rim_lock.unlock()
-        return ok
-
-    app.set_arduino_sender(send_command)
+    # OPEN / CLOSED tới cả Mega lẫn rim lock; có rim lock thì mất Arduino vẫn mở được tủ
+    app.set_arduino_sender(LockSender(arduino_bridge.send_command, rim_lock,
+                                      open_cmd=ARDUINO_OPEN_CMD, close_cmd=ARDUINO_CLOSE_CMD))
     arduino_bridge.start()
 
     # 2. Đầu đọc UHF (evdev, có grab + tự kết nối lại).
