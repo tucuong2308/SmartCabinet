@@ -17,7 +17,7 @@ SHOW_EXIT_BUTTON = True       # Nút EXIT trên header (kiosk thật nên để 
 
 # --- CẤU HÌNH THỜI GIAN PHIÊN (ms) ---
 SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
-PENDING_REMIND_MS = 10000     # Chu kỳ nhắc khi còn ô đỏ / cửa chưa đóng
+PENDING_REMIND_MS = 10000     # Chu kỳ nhắc đóng cửa
 # Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> tự kết thúc phiên để quét thẻ lại được
 # (Arduino tự khóa lại sau 10 s; giá trị này là lưới an toàn phía Pi)
 DOOR_UNLOCK_TIMEOUT_MS = 15000
@@ -108,7 +108,7 @@ RETURN_BTN_BG = "#059669"   # Xanh ngọc: thành công
 CABINET_BTN_BG = "#4f46e5"  # Chàm tím cho nút chọn tủ
 CANCEL_BTN_BG = "#64748b"   # Xám trung tính
 REFRESH_BG = "#0284c7"
-PENDING_BG = "#ef4444"      # Đỏ: còn ô chờ quét UHF
+PENDING_BG = "#ef4444"      # Đỏ: cảnh báo (cửa mở quá lâu)
 EXIT_BG = "#ef4444"
 WARN_BG = "#d97706"         # Cam: cảnh báo (giao dịch ghi thiếu lịch sử...)
 BORROW_FG = "#991b1b"
@@ -122,7 +122,7 @@ CELL_HEIGHT = 44              # Chiều cao mỗi ô (px). 4 tầng x 2 hàng ph
 
 # --- CHỐNG NHIỄU ---
 UHF_REPEAT_IGNORE_S = 5       # Bỏ qua cùng 1 tem trong N giây sau giao dịch (đầu đọc UHF đọc lặp)
-BLINK_MS = 500                # Chu kỳ nhấp nháy viền ô chờ quét
+BLINK_MS = 500                # Chu kỳ nhấp nháy viền ô
 
 # --- CẤU HÌNH FONT CHỮ ---
 # "Segoe UI" không có trên Raspberry Pi OS -> dùng DejaVu Sans (có sẵn). Trên Windows có thể đổi lại "Segoe UI".

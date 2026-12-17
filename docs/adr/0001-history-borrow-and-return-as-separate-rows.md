@@ -30,3 +30,7 @@ Bảng lịch sử là nhật ký thao tác: mỗi lần Mượn, mỗi lần Tr
 ## Bổ sung 2026-12-09 (Q45)
 
 Dòng lịch sử của một Phiên được **chốt theo trước / sau** khi Phiên kết thúc (trạng thái DB lúc mở Phiên so với Cảm biến ô lúc kết thúc), không theo từng lượt quẹt hay từng lần Ô đổi. Mỗi thiết bị có nhiều nhất một dòng mỗi Phiên; mượn rồi trả lại (hoặc ngược lại) trong cùng Phiên không sinh dòng. Mọi điều khác của quyết định này giữ nguyên.
+
+## Bổ sung 2026-12-17 (bản chỉ RFID, nhánh `rfid-only`)
+
+Tủ không có Cảm biến ô nên không còn "sau" để so: mỗi lượt **Quẹt thiết bị** được nhận là **một dòng** mượn hoặc trả, chốt khi Phiên kết thúc; Phiên mà cửa chưa từng mở thì bỏ mọi lượt quẹt, không ghi dòng nào. Bổ sung Q45 ở trên chỉ áp dụng cho bản có cảm biến. Mỗi thiết bị vẫn có nhiều nhất một dòng mỗi Phiên vì một **Thiết bị** chỉ được quẹt một lần trong **Phiên** (ticket #14). Mọi điều khác của quyết định này giữ nguyên.

@@ -130,7 +130,7 @@ def _short_name(name):
 _EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+[ \t]*")
 _SYMBOLS = (("✅", "ok", "THÀNH CÔNG"), ("❌", "error", "LỖI"), ("🚨", "alarm", "CẢNH BÁO"),
             ("⚠", "warn", "CẢNH BÁO"), ("🚪", "door", "CỬA TỦ"), ("🔓", "unlock", "MỞ KHÓA"),
-            ("🔒", "lock", "ĐÃ KHÓA"), ("⏳", "wait", "ĐANG XỬ LÝ"), ("🛡", "shield", "ADMIN"))
+            ("🔒", "lock", "ĐÃ KHÓA"), ("⏳", "wait", "ĐANG XỬ LÝ"))
 
 
 def _split_symbol(message):
@@ -485,7 +485,7 @@ class SmartCabinetApp:
             self.session_timer = None
 
     def _reset_session_timer(self, timeout_ms=SESSION_TIMEOUT_MS):
-        """Luôn đặt lại timer (kể cả khi đang có ô đỏ) để phiên không bao giờ 'mất' timer."""
+        """Luôn đặt lại timer để phiên không bao giờ 'mất' timer."""
         self._cancel_session_timer()
         self.session_timer = self.root.after(timeout_ms, self._on_session_timeout)
 
@@ -1084,7 +1084,7 @@ class SmartCabinetApp:
         label = card.get("label") or card["data"].get("name", "N/A")
         sub = card.get("sub", "")
         if h > w * 1.15:
-            # Ô đứng: icon trên, tên + cảm biến căn giữa bên dưới
+            # Ô đứng: icon trên, tên + mã Ô căn giữa bên dưới
             isz = max(14, min(w - 18, 30))
             # Tên không vừa 1 dòng -> tách 2 dòng ("Laptop" / "2")
             lines = [label]
@@ -1110,7 +1110,7 @@ class SmartCabinetApp:
         max_w = w - tx - 15
         name = self._fit_text(label, self._cell_font, max_w)
         if compact:
-            # Ô thấp: 1 dòng, cảm biến đặt bên phải nếu còn chỗ
+            # Ô thấp: 1 dòng, mã Ô đặt bên phải nếu còn chỗ
             cv.create_text(tx, h / 2, text=name, anchor="w", font=self._cell_font, fill=fg)
             if sub and self._cell_font.measure(name) + self._cell_sub_font.measure(sub) + 8 <= max_w:
                 cv.create_text(w - 20, h / 2 + 1, text=sub, anchor="e", font=self._cell_sub_font, fill=fg)
@@ -1173,7 +1173,7 @@ class SmartCabinetApp:
 
     @staticmethod
     def _ordered_layers(items):
-        """[(tên tầng, [item...]), ...] theo tầng rồi theo số cảm biến - thứ tự cố định để so bố cục."""
+        """[(tên tầng, [item...]), ...] theo tầng rồi theo số Ô - thứ tự cố định để so bố cục."""
         layers = {}
         for item in items:
             key = (item.get("layer_no", 999), item.get("layer", "LAYER ?"))
@@ -1244,7 +1244,7 @@ class SmartCabinetApp:
 
     def rebuild_device_and_lending_ui(self):
         """
-        Nếu bố cục (ô / tag / cảm biến / tên) không đổi -> chỉ thay dữ liệu và tô lại màu tại chỗ.
+        Nếu bố cục (ô / tag / mã Ô / tên) không đổi -> chỉ thay dữ liệu và tô lại màu tại chỗ.
         Trước đây mỗi lần refresh (sau MỌI giao dịch) đều hủy và vẽ lại toàn bộ lưới -> nháy trắng.
         """
         if self.api_error_msg or not self.items_data:
@@ -1266,7 +1266,7 @@ class SmartCabinetApp:
                 self._clear_grid()
                 self._build_grid(sections)
                 self._grid_sig = sig
-            self._sync_devices()   # bỏ ô đỏ / ô lệch của cảm biến không còn gán thiết bị, tính lại các ô
+            self._sync_devices()   # đưa danh sách thiết bị mới vào logic Phiên, tính lại các ô
             self._repaint_all_cards()
 
         self.update_borrowing_list()
