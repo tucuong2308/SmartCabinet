@@ -293,6 +293,7 @@ Bảng current (cột): `ID, controlNo, NameOf_Equipment, VietNamese_Name, Using
   - Vẫn dùng được khi cửa mở: **chính người của phiên** quẹt lại (gia hạn / phiên mới khi quá 5', Q21, Q25) và **thẻ admin** giải phóng ô đỏ.
   - Người khác vẫn nhận tủ được khi phiên còn mở mà cửa **đã đóng**: đang chờ quẹt bù (Q43), hoặc đã mở khóa mà cửa chưa mở.
   - Hệ quả: người khác không còn "cứu" được phiên trước khỏi `Door not closed`; cửa mở quá 5' thì người của phiên bị lỗi cửa.
+- **Bản chỉ RFID (nhánh `rfid-only`, #16):** cửa mở thì không ai quẹt thẻ được, kể cả chính người của phiên; không còn gia hạn (Q21, Q25) và thẻ admin. Cửa đóng thì quẹt thẻ (của ai cũng được) mở Phiên mới.
 
 ### Q45 — Ghi lịch sử theo trước / sau Phiên; trả có hướng dẫn ô cam (2026-12-09)
 - Bối cảnh: lịch sử ghi theo từng lượt quẹt + từng lần Ô đổi. Tủ là thiết bị IoT: cảm biến nhiễu, người dùng lấy ra đặt vào nhiều lần, nên cách "bấm nút" ghi sai (VD quẹt mượn rồi đặt lại vẫn ghi Mượn; trả, đặt vào rồi lấy ra lại ghi Wrong return position).

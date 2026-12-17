@@ -630,10 +630,7 @@ class SmartCabinetApp:
         decision = self.session.card_swiped(card_code)
         if decision == "close_door_first":
             # Cửa đang mở: không ai quẹt thẻ được, kể cả chính Người dùng của Phiên
-            storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
-                          user=(self.current_user or {}).get("code"))
-            self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
-                              NOTICE_TITLE_FG, 3000)
+            self._reject_card_door_open(card_code)
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
             self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quẹt thẻ.", NOTICE_TITLE_FG, 2200)
@@ -648,6 +645,12 @@ class SmartCabinetApp:
         self.verifying_card = True
         self.render_action_panel()
         threading.Thread(target=self._verify_worker, args=(card_code,), daemon=True).start()
+
+    def _reject_card_door_open(self, card_code):
+        storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
+                      user=(self.current_user or {}).get("code"))
+        self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
+                          NOTICE_TITLE_FG, 3000)
 
     def _remember_employee_name(self, code, name):
         """Nhớ tên của mã NV (để danh sách đang mượn hiện tên khi server không trả tên)."""
@@ -674,10 +677,7 @@ class SmartCabinetApp:
         self._remember_employee_name(result.get("code"), result.get("name"))
         if self.session.door_is_open:
             # cửa lại mở trong lúc xác thực: chỉ nhận thẻ khi cửa đã đóng
-            storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
-                          user=(self.current_user or {}).get("code"))
-            self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
-                              NOTICE_TITLE_FG, 3000)
+            self._reject_card_door_open(card_code)
             return
         if self.session.in_session:
             # Cửa đóng mà có người Quẹt thẻ (kể cả chính Người dùng): gửi lệnh mở trước; được thì kết thúc
@@ -685,9 +685,10 @@ class SmartCabinetApp:
             if not self._send_open(result):
                 self.render_action_panel()
                 return
-            self.end_session("other_card")
+            self.end_session("card_swiped")   # hủy hẹn giờ mở khóa của Phiên cũ...
             self.workflow_state = self.STATE_SCAN_CARD
             self._begin_session(result)
+            self._arm_unlock_timer()          # ...nên hẹn lại cho Phiên mới (khóa vừa nhả)
             return
         if self.workflow_state != self.STATE_SCAN_CARD:   # đã đổi trong lúc chờ API (VD đang chọn tủ)
             self.render_action_panel()
@@ -712,9 +713,13 @@ class SmartCabinetApp:
             self._show_banner("❌ Không gửi được lệnh mở khóa (mất kết nối Arduino).\nVui lòng thử lại sau vài giây.",
                               EXIT_BG, 3500)
             return False
+        self._arm_unlock_timer()
+        return True
+
+    def _arm_unlock_timer(self):
+        """Khóa vừa nhả: cửa không mở trong DOOR_UNLOCK_TIMEOUT_MS thì kết thúc Phiên (door_not_opened)."""
         self._cancel_unlock_timer()
         self.unlock_timer = self.root.after(DOOR_UNLOCK_TIMEOUT_MS, self._on_unlock_timeout)
-        return True
 
     def _on_unlock_timeout(self):
         """Đã gửi OPEN nhưng không thấy cửa mở -> kết thúc phiên, nếu không sẽ kẹt vĩnh viễn."""

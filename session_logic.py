@@ -179,8 +179,9 @@ class SessionLogic:
     # ------------------------------------------------------------ Quẹt thẻ & vòng đời Phiên
     def card_swiped(self, card_code):
         """
-        Quẹt thẻ (chưa xác thực), của bất kỳ ai, kể cả chính Người dùng của Phiên. Trả về:
-          verify           : cửa đóng -> lớp ngoài xác thực thẻ; hợp lệ thì (nếu đang có Phiên) end("other_card")
+        Quẹt thẻ (chưa xác thực), của bất kỳ ai, kể cả chính Người dùng của Phiên: quyết định không phụ thuộc
+        card_code (giữ tham số cho lớp ngoài). Trả về:
+          verify           : cửa đóng -> lớp ngoài xác thực thẻ; hợp lệ thì (nếu đang có Phiên) end("card_swiped")
                              rồi open(user). Phiên cũ ghi đủ dòng nếu cửa đã mở, không ghi gì nếu cửa chưa từng mở.
           close_door_first : cửa Tủ đang mở -> không nhận, phải đóng cửa rồi quẹt lại; Phiên (nếu có) tiếp tục
         """

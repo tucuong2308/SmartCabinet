@@ -77,7 +77,7 @@ class Cabinet:
             ok, user = api_service.verify_employee(card)
             assert ok, user
             if self.logic.in_session:
-                self._end("other_card")
+                self._end("card_swiped")
             self.logic.open(user)
             self.logic.relay_changed(True)
         return decision
@@ -258,6 +258,22 @@ def test_door_open_past_5_minutes_marks_every_row_of_the_Phiên(cab):
     assert cab.logic.door_not_closed
     cab.close()
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, DNC), ("borrow", "RFID0002", CODE_A, DNC)]
+
+
+def test_a_card_swiped_while_the_door_is_open_without_a_Phiên_is_refused(cab):
+    cab.door_open()                                  # cửa mở khi không có Phiên
+    assert cab.swipe(CARD_A) == "close_door_first"
+    assert not cab.logic.in_session
+    cab.close_door()
+    assert cab.swipe(CARD_A) == "verify" and cab.logic.user["code"] == CODE_A
+
+
+def test_finishing_before_the_door_was_opened_saves_nothing(cab):
+    cab.swipe(CARD_A); cab.scan("RFID0001")
+    assert cab.logic.finish_requested() == "end"
+    assert cab._end("user_finish")["rows"] == []
+    assert cab.history() == []
+    assert cab.logic.device("RFID0001")["status"] == "available"
 
 
 def test_other_card_is_refused_while_the_door_is_open(cab):
