@@ -3,7 +3,7 @@ Test theo thao tác, đầu cuối, bản chỉ RFID: Quẹt thẻ -> cửa -> Q
 (server giả lập). Tủ không có Cảm biến ô: Mượn / Trả chỉ dựa vào lượt Quẹt thiết bị.
 
 Mỗi Phiên chạy trên dữ liệu đọc lại từ server (như gui.py làm sau mỗi Phiên), nên các Phiên nối tiếp nhau
-kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #15.
+kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #16.
 """
 import os
 import threading
@@ -78,11 +78,6 @@ class Cabinet:
             assert ok, user
             if self.logic.in_session:
                 self._end("other_card")
-            self.logic.open(user)
-            self.logic.relay_changed(True)
-        elif decision.startswith("renew"):
-            user = self.logic.user
-            self._end("same_card_renew")
             self.logic.open(user)
             self.logic.relay_changed(True)
         return decision
@@ -276,22 +271,39 @@ def test_other_card_is_refused_while_the_door_is_open(cab):
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
 
 
-def test_same_person_swiping_again_before_5_minutes_extends(cab):
-    cab.swipe(CARD_A); cab.door_open()
-    cab.wait(250)
-    assert cab.swipe(CARD_A).startswith("extend")
-    cab.wait(250)                                    # 500 s từ khi mở cửa, nhưng chỉ 250 s từ khi gia hạn
-    cab.close()
-    assert rows(cab) == [("open", None, CODE_A, "")]
-
-
-def test_same_person_swiping_after_5_minutes_starts_a_new_Phiên(cab):
+def test_the_same_person_cannot_swipe_a_card_while_the_door_is_open(cab):
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    assert cab.swipe(CARD_A) == "close_door_first"   # không gia hạn
     cab.wait(301)
-    assert cab.swipe(CARD_A).startswith("renew")
-    cab.scan("RFID0002")
+    assert cab.swipe(CARD_A) == "close_door_first"   # quá 5 phút cũng không mở Phiên mới
+    assert cab.logic.user["code"] == CODE_A and cab.logic.door_not_closed
     cab.close()
-    assert rows(cab) == [("borrow", "RFID0001", CODE_A, DNC), ("borrow", "RFID0002", CODE_A, "")]
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, DNC)]
+
+
+def test_another_person_swiping_during_the_countdown_saves_the_old_Phiên_and_opens_theirs(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    cab.wait(20)
+    assert cab.swipe(CARD_B) == "verify"
+    assert cab.ended[-1]["user"]["code"] == CODE_A
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+    assert cab.logic.user["code"] == CODE_B and cab.logic.countdown_remaining is None
+    cab.door_open()
+    assert cab.scan("RFID0001").action == "RETURN"
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("return", "RFID0001", CODE_B, RBAP)]
+
+
+@pytest.mark.parametrize("card, code", [(CARD_B, CODE_B), (CARD_A, CODE_A)])
+def test_swiping_before_the_door_was_opened_starts_a_new_Phiên_and_saves_nothing(cab, card, code):
+    cab.swipe(CARD_A)                                # khóa nhả, cửa chưa mở
+    assert cab.scan("RFID0001").accepted
+    assert cab.swipe(card) == "verify"
+    assert cab.ended[-1]["rows"] == []               # Phiên cũ: cửa chưa từng mở -> không ghi gì
+    assert cab.logic.user["code"] == code and not cab.logic.rows
+    assert cab.logic.device("RFID0001")["status"] == "available"
+    cab.door_open(); cab.close()
+    assert rows(cab) == [("open", None, code, "")]
 
 
 def test_a_scan_before_the_door_opens_counts_once_the_door_opens(cab):

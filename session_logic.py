@@ -79,13 +79,12 @@ class SessionLogic:
         Phiên không mượn / trả gì -> một dòng "mở tủ". Tủ chưa từng mở -> không ghi gì.
       - Mốc 5 phút (door_limit_s) tính từ lúc cửa mở trong Phiên. Qua mốc mà cửa còn mở: Phiên bị NG
         "Door not closed" (ghi vào cuối NGName của mọi dòng) nhưng vẫn tiếp tục.
-      - Cửa đang mở thì người khác Quẹt thẻ không được nhận (close_door_first).
-        Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
-        (có lỗi cửa) và mở Phiên mới cho chính người đó.
+      - Cửa đang mở thì không ai Quẹt thẻ được, kể cả chính Người dùng của Phiên (close_door_first).
+        Cửa đóng thì Quẹt thẻ (của ai cũng được, kể cả lúc đếm ngược) mở Phiên mới; không có gia hạn.
       - Cửa đóng (sau khi đã mở): tủ khóa, Phiên còn đếm ngược countdown_s (1 phút). Trong lúc đếm ngược chỉ
         Mượn được, quẹt thiết bị đang được mượn bị từ chối (return_after_close). Mốc 5 phút xét tại lúc cửa đóng.
-      - Phiên kết thúc khi hết đếm ngược, khi người khác Quẹt thẻ (cửa đã đóng), HOÀN TẤT, hoặc hết giờ mở khóa
-        mà cửa chưa mở.
+      - Phiên kết thúc khi hết đếm ngược, khi có người Quẹt thẻ (cửa đóng), HOÀN TẤT, hoặc hết giờ mở khóa
+        mà cửa chưa mở. Phiên mà cửa chưa từng mở thì không ghi gì, dù kết thúc vì lý do nào.
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
@@ -98,7 +97,6 @@ class SessionLogic:
         self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
 
         self._by_tag = {}               # Tem -> thiết bị {id, sensor, status, borrower, name}
-        self._relay_on = None           # khóa đang hút (True) / đã nhả (False) / chưa biết (None)
         self._door_is_open = False      # cửa đang mở (theo tín hiệu cuối cùng)
         self._recent_tx = {}            # Tem -> giờ (clock) lượt quẹt gần nhất, để bỏ qua đọc lặp
 
@@ -118,7 +116,6 @@ class SessionLogic:
         elif user and door_opened:
             self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
-        self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)
         self._opened_at = opened_at     # giờ mở tủ (wall clock)
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
@@ -182,40 +179,12 @@ class SessionLogic:
     # ------------------------------------------------------------ Quẹt thẻ & vòng đời Phiên
     def card_swiped(self, card_code):
         """
-        Quẹt thẻ (chưa xác thực). Trả về:
-          verify        : không có Phiên, người khác quẹt, hoặc bất kỳ ai quẹt lúc đang đếm ngược sau khi đóng cửa
-                          -> lớp ngoài xác thực thẻ; hợp lệ thì
-                          (nếu đang có Phiên) end("other_card") rồi open(user)
-          extend        : cùng người, trước mốc -> gia hạn thêm door_limit_s, khóa còn hút
-          extend_unlock : như extend, và gửi lại lệnh mở khóa (khóa đã nhả / chưa biết)
-          renew         : cùng người, đã quá mốc -> lớp ngoài gọi end("same_card_renew") rồi open(cùng người)
-          renew_unlock  : như renew, và gửi lại lệnh mở khóa
-          close_door_first : cửa Tủ đang mở mà người khác quẹt thẻ -> không nhận, phải đóng cửa rồi quẹt lại
+        Quẹt thẻ (chưa xác thực), của bất kỳ ai, kể cả chính Người dùng của Phiên. Trả về:
+          verify           : cửa đóng -> lớp ngoài xác thực thẻ; hợp lệ thì (nếu đang có Phiên) end("other_card")
+                             rồi open(user). Phiên cũ ghi đủ dòng nếu cửa đã mở, không ghi gì nếu cửa chưa từng mở.
+          close_door_first : cửa Tủ đang mở -> không nhận, phải đóng cửa rồi quẹt lại; Phiên (nếu có) tiếp tục
         """
-        code = _norm(card_code)
-        if not self.in_session:
-            return "close_door_first" if self._door_is_open else "verify"
-        if self._countdown_deadline is not None:
-            # Cửa đã đóng, tủ đã khóa: Quẹt thẻ (của ai cũng được) mở Phiên mới, không gia hạn
-            if self._takeover_swipe_at is None:
-                self._takeover_swipe_at = self._clock()
-            return "verify"
-        if code == _norm(self._user.get("card_code")):
-            if self._door_ng_at_time(self._clock()):
-                return "renew" if self._relay_on else "renew_unlock"
-            if self._door_deadline is not None:
-                self._restart_door_deadline()
-            return "extend" if self._relay_on else "extend_unlock"
-        if self._door_is_open:
-            return "close_door_first"   # người khác chỉ quẹt được khi cửa đã đóng
-        if self._takeover_swipe_at is None:
-            # mốc của Phiên cũ xét tại lúc quẹt (không phải lúc xác thực xong); lượt quẹt sau không ghi đè
-            self._takeover_swipe_at = self._clock()
-        return "verify"
-
-    def takeover_failed(self):
-        """Người khác quẹt nhưng không nhận được Phiên (thẻ không hợp lệ, không gửi được lệnh mở, bị bỏ qua)."""
-        self._takeover_swipe_at = None
+        return "close_door_first" if self._door_is_open else "verify"
 
     def _restart_door_deadline(self):
         self._door_deadline = self._clock() + self.door_limit_s
@@ -230,8 +199,6 @@ class SessionLogic:
             return "countdown_over" if self._clock() >= self._countdown_deadline else None
         if not self.in_session or self._door_ng_at is not None or self._door_deadline is None:
             return None
-        if self._takeover_swipe_at is not None and self._takeover_swipe_at < self._door_deadline:
-            return None   # người khác đã quẹt trước mốc, đang chờ xác thực
         if self._clock() >= self._door_deadline:
             self._door_ng_at = self._door_deadline
             return "door_alarm"
@@ -256,17 +223,14 @@ class SessionLogic:
         Kết thúc Phiên. Trả về {"reason", "user", "rows", "errors"}.
         errors: các Kiểu lỗi của Phiên (để hiện ở NOTICE).
         rows: các dòng lịch sử cần ghi, theo thứ tự quẹt; Phiên không mượn / trả gì -> một dòng "mở tủ".
-        reason "door_not_opened" (tủ chưa từng mở) -> không ghi dòng nào.
+        Cửa chưa từng mở trong Phiên (VD "door_not_opened", hoặc có người Quẹt thẻ trước khi mở) -> không ghi gì.
         """
-        writes_rows = self.in_session and reason != "door_not_opened"   # tủ chưa từng mở: không ghi gì
+        writes_rows = self.in_session and self._door_opened   # tủ chưa từng mở: không ghi gì
         rows = self.rows if writes_rows else []
         if writes_rows and not rows:
             rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
                      "time": self._opened_at, "ng_name": ""}]
-        at = self._clock()
-        if reason == "other_card" and self._takeover_swipe_at is not None:
-            at = self._takeover_swipe_at
-        if self.in_session and self._door_ng_at_time(at):
+        if self.in_session and self._door_ng_at_time(self._clock()):
             for r in rows:
                 r["ng_name"] = join_ng(r["ng_name"], NG_DOOR_NOT_CLOSED)
         errors = [e for e in join_ng(*(r["ng_name"] for r in rows)).split(", ") if e]
@@ -323,7 +287,6 @@ class SessionLogic:
 
     def relay_changed(self, is_on):
         """Khóa nhả (relay tắt) mà cửa chưa mở trong Phiên -> xử lý như hết giờ mở khóa."""
-        self._relay_on = is_on
         if is_on or not self.in_session or self._door_opened:
             return None
         return self.unlock_timed_out()

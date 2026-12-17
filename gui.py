@@ -629,25 +629,11 @@ class SmartCabinetApp:
 
         decision = self.session.card_swiped(card_code)
         if decision == "close_door_first":
-            # Cửa đang mở: người khác chỉ quẹt thẻ được sau khi đóng cửa (Q44)
+            # Cửa đang mở: không ai quẹt thẻ được, kể cả chính Người dùng của Phiên
             storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
                           user=(self.current_user or {}).get("code"))
             self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
                               NOTICE_TITLE_FG, 3000)
-            return
-        if decision in ("extend", "extend_unlock"):
-            # Cùng người quẹt lại: gia hạn mốc cửa mở; khóa đã nhả thì gửi OPEN lần nữa
-            minutes = _door_limit_minutes()
-            storage.audit("SESSION_EXTEND", cabinet=self.selected_cabinet, user=(self.current_user or {}).get("code"))
-            self._persist_pending()
-            if decision == "extend_unlock":
-                if self._send_open():
-                    self._show_banner(f"🔓 Đã gửi lại lệnh mở khóa, gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
-            else:
-                self._show_banner(f"⏳ Đã gia hạn thêm {minutes} phút.", BORROW_BTN_BG, 2200)
-            return
-        if decision in ("renew", "renew_unlock"):
-            self._renew_session(decision == "renew_unlock")
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
             self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quẹt thẻ.", NOTICE_TITLE_FG, 2200)
@@ -655,7 +641,6 @@ class SmartCabinetApp:
         if self.verifying_card:
             return   # đang xác thực lượt quẹt trước (lượt đó giữ mốc của nó)
         if self.api_error_msg or self.loading:
-            self.session.takeover_failed()
             if self.api_error_msg:
                 self._show_banner(f"⚠️ Hệ thống đang lỗi, chưa thể mở tủ.\n{self.api_error_msg}", EXIT_BG, 3000)
             return
@@ -663,16 +648,6 @@ class SmartCabinetApp:
         self.verifying_card = True
         self.render_action_panel()
         threading.Thread(target=self._verify_worker, args=(card_code,), daemon=True).start()
-
-    def _renew_session(self, resend_open):
-        """Cùng người quẹt lại sau mốc: kết thúc Phiên cũ (có lỗi cửa) rồi mở Phiên mới cho chính người đó."""
-        user = dict(self.current_user)
-        if resend_open and not self._send_open(user):
-            return   # không gửi được lệnh mở: Phiên cũ vẫn tiếp tục (vẫn cảnh báo đỏ)
-        self.end_session("same_card_renew")
-        self.workflow_state = self.STATE_SCAN_CARD
-        self._begin_session(user)
-        self._show_banner(f"🔄 Đã mở Phiên mới, thêm {_door_limit_minutes()} phút.", BORROW_BTN_BG, 2200)
 
     def _remember_employee_name(self, code, name):
         """Nhớ tên của mã NV (để danh sách đang mượn hiện tên khi server không trả tên)."""
@@ -693,24 +668,21 @@ class SmartCabinetApp:
     def _on_verify_result(self, card_code, is_valid, result):
         self.verifying_card = False
         if not is_valid:
-            self.session.takeover_failed()
             storage.audit("AUTH_DENIED", card=card_code, reason=result)
             self._show_banner(f"⚠️ TỪ CHỐI TRUY CẬP\nMã thẻ: {card_code} - {result}", EXIT_BG, 3000)
             return
         self._remember_employee_name(result.get("code"), result.get("name"))
         if self.session.door_is_open:
-            # cửa lại mở trong lúc xác thực: người khác chỉ nhận được Tủ khi cửa đã đóng (Q44)
-            self.session.takeover_failed()
+            # cửa lại mở trong lúc xác thực: chỉ nhận thẻ khi cửa đã đóng
             storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
                           user=(self.current_user or {}).get("code"))
             self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
                               NOTICE_TITLE_FG, 3000)
             return
         if self.session.in_session:
-            # Người khác quẹt thẻ: gửi lệnh mở trước; được thì kết thúc Phiên cũ (lỗi cửa xét tại lúc quẹt)
-            # rồi mở Phiên mới, cùng Tủ. Không gửi được -> Phiên cũ vẫn tiếp tục.
+            # Cửa đóng mà có người Quẹt thẻ (kể cả chính Người dùng): gửi lệnh mở trước; được thì kết thúc
+            # Phiên cũ rồi mở Phiên mới, cùng Tủ. Không gửi được -> Phiên cũ vẫn tiếp tục.
             if not self._send_open(result):
-                self.session.takeover_failed()
                 self.render_action_panel()
                 return
             self.end_session("other_card")
