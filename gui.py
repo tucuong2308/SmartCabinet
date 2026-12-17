@@ -19,6 +19,7 @@ from cabinet_layout import (CABINET_LAYOUT, GRID_SUBCOLS, GRID_SUBROWS, Slot, di
 from session_logic import BORROW as ACTION_BORROW, RETURN as ACTION_RETURN, SessionLogic, status_after
 
 ACTION_LABEL = {ACTION_BORROW: "MƯỢN", ACTION_RETURN: "TRẢ"}
+OPEN_DOOR_TO_SAVE = "Hãy MỞ CỬA để lưu"   # đã quẹt thiết bị mà cửa chưa mở: chỉ được ghi nếu cửa mở
 
 # Trạng thái hiển thị của 1 ô (bản chỉ RFID: chỉ theo trạng thái thiết bị, không có cảm biến ô)
 CELL_AVAILABLE = "available"
@@ -199,6 +200,7 @@ class SmartCabinetApp:
         self.session_timer = None
         self.unlock_timer = None
         self.banner_timer = None
+        self._banner_reminds_door = False   # banner đang hiện có nhắc "mở cửa để lưu"
         self.verifying_card = False
         self.loading = False
         self.lbl_door_instruction = None
@@ -789,7 +791,9 @@ class SmartCabinetApp:
         if decision == "opened":
             self._cancel_unlock_timer()
             self._persist_pending()
-            self.render_action_panel()   # bỏ nhắc "Hãy mở cửa để lưu"
+            if self.banner_timer is not None and self._banner_reminds_door:
+                self._cancel_banner()    # banner quẹt còn nhắc mở cửa: cửa đã mở, bỏ ngay
+            self.render_action_panel()   # bỏ nhắc mở cửa trên ô NOTICE
         elif decision == "no_session":
             if is_open and changed:
                 storage.audit("DOOR_OPEN_WITHOUT_SESSION", cabinet=self.selected_cabinet)
@@ -826,13 +830,14 @@ class SmartCabinetApp:
         self._persist_pending()
         self._paint_card(card)
         self.update_summary()
-        open_door = "\nHãy MỞ CỬA để lưu." if self.session.waiting_for_door else ""
+        open_door = f"\n{OPEN_DOOR_TO_SAVE}." if self.session.waiting_for_door else ""
         if action == ACTION_BORROW:
             self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}{open_door}", RETURN_BTN_BG, 2200)
         else:
             where = f" vào ô {item['sensor']}" if item.get("sensor") else " vào tủ"
             self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.{open_door}",
                               RETURN_BTN_BG, 2500)
+        self._banner_reminds_door = bool(open_door)   # hết banner thì ô NOTICE vẫn nhắc tới khi cửa mở
 
     def _show_scan_rejected(self, decision, uhf_id):
         if decision.reason == "unknown_tag":
@@ -919,6 +924,7 @@ class SmartCabinetApp:
         return lbl
 
     def _show_banner(self, message, bg_color, duration_ms=2500):
+        self._banner_reminds_door = False
         if self.banner_timer is not None:
             try:
                 self.root.after_cancel(self.banner_timer)
@@ -1029,7 +1035,7 @@ class SmartCabinetApp:
         ).pack(fill=tk.X, pady=(0, 2))
 
         if self.session.waiting_for_door:
-            self._bullet(body, "Đã quẹt thiết bị nhưng cửa chưa mở: hãy MỞ CỬA để lưu, nếu không sẽ không được ghi.",
+            self._bullet(body, f"Đã quẹt thiết bị nhưng cửa chưa mở. {OPEN_DOOR_TO_SAVE}, nếu không sẽ không được ghi.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
         instruction = "Quẹt từng thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ (trả xong đặt vào ô của nó)."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
