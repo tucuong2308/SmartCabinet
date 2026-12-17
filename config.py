@@ -56,6 +56,9 @@ DOOR_LAMP_ACTIVE_LEVEL = 1     # 1: mức HIGH làm đèn sáng; module relay k�
 RIM_LOCK_GPIO = 18
 RIM_LOCK_ACTIVE_LEVEL = 1      # 1: relay kích mức HIGH; module relay kích mức thấp thì đặt 0
 RIM_LOCK_UNLOCK_TIMEOUT_S = 30 # nhả khóa mà không ai mở cửa trong N giây -> khóa lại
+# Tủ còn lắp khóa do Mega điều khiển không. False (đã tháo, chỉ còn rim lock): Pi bỏ qua RELAY=ON/OFF của Mega,
+# nên Mega tự ngắt relay sau UNLOCK_TIMEOUT_MS không còn kết thúc Phiên; Phiên và rim lock theo thời gian của Pi.
+MEGA_LOCK_INSTALLED = False
 
 # Nếu biết chính xác tên thiết bị UHF (xem bằng `python3 -m evdev.evtest`), điền vào đây để không bắt nhầm bàn phím thật
 UHF_DEVICE_NAME = ""
