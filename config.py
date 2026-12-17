@@ -52,7 +52,8 @@ DOOR_LAMP_BLINK_AFTER_S = 120  # 2 phút
 DOOR_LAMP_BLINK_PERIOD_S = 0.5 # một chu kỳ sáng + tắt
 DOOR_LAMP_ACTIVE_LEVEL = 1     # 1: mức HIGH làm đèn sáng; module relay kích mức thấp thì đặt 0
 # Khóa rim lock qua relay trên GPIO Pi, chạy SONG SONG với khóa của Mega (Pi vẫn gửi OPEN/CLOSED cho Mega).
-# Quẹt thẻ hợp lệ (gửi được OPEN cho Mega) -> nhả khóa, giữ tới khi cửa đóng (cả 2 reed DOOR_GPIO_PINS đều đóng).
+# Không cần Arduino: mất Arduino thì tủ vẫn mở bằng rim lock.
+# Quẹt thẻ hợp lệ -> nhả khóa, giữ tới khi cửa đóng (cả 2 reed DOOR_GPIO_PINS đều đóng).
 # None = không dùng rim lock.
 RIM_LOCK_GPIO = 18
 RIM_LOCK_ACTIVE_LEVEL = 1      # 1: relay kích mức HIGH; module relay kích mức thấp thì đặt 0

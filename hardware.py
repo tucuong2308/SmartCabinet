@@ -319,6 +319,14 @@ class RimLock:
             print(f"🔓 [RIM-LOCK] Nhả khóa (GPIO{self.gpio})")
             self._cv.notify()
 
+    def lock(self):
+        """Khóa ngay (VD Phiên kết thúc vì không ai mở cửa)."""
+        with self._cv:
+            if self._unlocked:
+                print(f"🔒 [RIM-LOCK] Khóa (GPIO{self.gpio})")
+            self._write(False)
+            self._cv.notify()
+
     def set_door_open(self, is_open):
         with self._cv:
             self._door_open = bool(is_open)
@@ -354,6 +362,31 @@ class RimLock:
             self._write(False)
         except Exception:
             pass
+
+
+class LockSender:
+    """
+    Lệnh khóa của app (OPEN / CLOSED) gửi tới CẢ khóa Mega (Serial) lẫn rim lock (GPIO).
+    Có rim lock thì OPEN luôn thành công kể cả khi mất Arduino: tủ vẫn mở được bằng rim lock.
+    """
+
+    def __init__(self, arduino_send, rim_lock, open_cmd="OPEN", close_cmd="CLOSED"):
+        self.arduino_send = arduino_send
+        self.rim_lock = rim_lock
+        self.open_cmd = open_cmd
+        self.close_cmd = close_cmd
+
+    def __call__(self, cmd):
+        ok = bool(self.arduino_send(cmd))
+        if self.rim_lock is None:
+            return ok
+        if cmd == self.open_cmd:
+            self.rim_lock.unlock()
+            return True
+        if cmd == self.close_cmd:
+            self.rim_lock.lock()
+            return True
+        return ok
 
 
 # =====================================================================
