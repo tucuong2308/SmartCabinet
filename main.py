@@ -34,9 +34,9 @@ def main():
         if door_lamp:
             door_lamp.set_open(is_open)
 
-    # 1. Arduino Mega 2560 (30 cảm biến S1..S30, khóa, lệnh OPEN; cửa nếu không dùng GPIO)
+    # 1. Arduino Mega 2560 (khóa, lệnh OPEN; cửa nếu không dùng GPIO).
+    #    Bản chỉ RFID: không nối on_sensor_change -> các dòng S1..S30 Mega vẫn gửi bị bỏ qua.
     arduino_bridge = ArduinoSerialBridge(
-        on_sensor_change=app.handle_sensor_change,
         on_door_change=None if door_from_gpio else on_door,
         on_status_change=app.set_arduino_status,
         on_relay_change=app.handle_relay_change,

@@ -13,9 +13,7 @@ DEFAULT_CABINET_ID = "SmartCabinet1"
 # --- CHẾ ĐỘ VẬN HÀNH ---
 DEBUG_MODE = False            # True: bật phím test (1,2,3,4, Space, F5, Esc). LUÔN để False khi chạy thật!
 SHOW_EXIT_BUTTON = True       # Nút EXIT trên header (kiosk thật nên để False)
-# Cảm biến ô (S1..S30): luôn dùng. Thiết bị có "Sensor": null trong DB (không có Cảm biến ô) không quẹt được.
-# Mã thẻ PIC (chuỗi): quẹt khi Phiên còn ô đỏ -> kết thúc Phiên, ô đỏ để lại kiểm tra (không ghi lỗi). VD: ["123456"]
-ADMIN_CARD_CODES = []
+# Bản chỉ RFID: Tủ không có Cảm biến ô; Mượn / Trả chỉ dựa vào Quẹt thiết bị. Pi bỏ qua dòng S1..S30 của Mega.
 
 # --- CẤU HÌNH THỜI GIAN PHIÊN (ms) ---
 SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
@@ -63,7 +61,6 @@ SERIAL_BAUDRATE = 115200
 SERIAL_RECONNECT_S = 3
 ARDUINO_OPEN_CMD = "OPEN"
 ARDUINO_CLOSE_CMD = "CLOSED"  # Pi gửi khi reed trên GPIO báo cửa đóng -> Mega khóa lại
-TOTAL_SENSORS = 30            # S1 -> S30
 
 # --- CẤU HÌNH MÀU SẮC (theo bản thiết kế "interface") ---
 BG_COLOR = "#eef2f7"          # Nền ứng dụng
@@ -119,14 +116,11 @@ BORROW_FG = "#991b1b"
 # --- MÀU Ô THIẾT BỊ: (nền, viền, chữ/icon, chấm trạng thái) - GIỮ NGUYÊN màu trạng thái cũ ---
 CELL_AVAILABLE_COLORS = ("#dcfce7", "#4ade80", "#166534", "#22c55e")    # Xanh lá: sẵn sàng trong tủ
 CELL_BORROWED_COLORS = ("#94a3b8", "#475569", "#ffffff", "#475569")     # Xám: đang được mượn
-CELL_GUIDE_COLORS = ("#f97316", "#9a3412", "#ffffff", "#ffffff")       # Cam: vừa quẹt TRẢ, đặt thiết bị vào ô này
-CELL_MISMATCH_COLORS = ("#9333ea", "#581c87", "#ffffff", "#ffffff")    # Tím: ô không khớp dữ liệu
 CELL_PROCESSING_COLORS = ("#7c3aed", "#4c1d95", "#ffffff", "#ffffff")   # Tím: đang gửi giao dịch
 BLINK_ALT_BORDER = "#ffffff"  # Viền nhấp nháy của ô đang chờ quét
 CELL_HEIGHT = 44              # Chiều cao mỗi ô (px). 4 tầng x 2 hàng phải vừa màn 600px
 
 # --- CHỐNG NHIỄU ---
-SENSOR_DEBOUNCE_MS = 400      # Cảm biến phải giữ nguyên giá trị bao lâu mới được tính (lọc nảy tiếp điểm)
 UHF_REPEAT_IGNORE_S = 5       # Bỏ qua cùng 1 tem trong N giây sau giao dịch (đầu đọc UHF đọc lặp)
 BLINK_MS = 500                # Chu kỳ nhấp nháy viền ô chờ quét
 
@@ -168,4 +162,3 @@ DOOR_OPEN_WARN_S = 60         # Cửa mở quá N giây -> ô "Cửa tủ" trên
 # Mốc tính lỗi "Door not closed": cửa mở trong Phiên quá N giây -> cảnh báo đỏ, Phiên bị NG (vẫn tiếp tục).
 # Cùng người quẹt thẻ lại -> gia hạn thêm N giây kể từ lúc quẹt.
 DOOR_NG_LIMIT_S = 300
-LATE_SCAN_S = 180            # Đóng cửa mà còn Ô "Đã lấy" chưa quẹt: cho quẹt bù trong N giây (0 = tắt)
