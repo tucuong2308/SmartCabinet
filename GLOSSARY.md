@@ -44,7 +44,7 @@ _Avoid_: Mã thiết bị, tag
 **Người dùng** đưa thẻ nhân viên vào đầu đọc thẻ để mở **Phiên**.
 
 **Quẹt thiết bị**:
-**Người dùng** đưa chính **Thiết bị** (có **Tem**) qua đầu đọc UHF; **Thiết bị** đang sẵn sàng thì là **Mượn**, đang được mượn thì là **Trả**. Trong một **Phiên**, mỗi **Thiết bị** chỉ được quẹt một lần.
+**Người dùng** đưa chính **Thiết bị** (có **Tem**) qua đầu đọc UHF; **Thiết bị** đang sẵn sàng thì là **Mượn**, đang được mượn thì là **Trả**. Trong một **Phiên**, mỗi **Thiết bị** chỉ được quẹt một lần; lượt quẹt chỉ được tính nếu cửa có mở trong **Phiên** đó.
 _Avoid_: Scan RFID, quét tem
 
 **Phiên**:
