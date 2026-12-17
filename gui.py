@@ -24,13 +24,15 @@ OPEN_DOOR_TO_SAVE = "Hãy MỞ CỬA để lưu"   # đã quẹt thiết bị m�
 # Trạng thái hiển thị của 1 ô (bản chỉ RFID: chỉ theo trạng thái thiết bị, không có cảm biến ô)
 CELL_AVAILABLE = "available"
 CELL_BORROWED = "borrowed"
+CELL_RETURN_HERE = "return_here"   # vừa quẹt Trả trong Phiên: chỉ chỗ đặt thiết bị, tới khi Phiên kết thúc
 
 # state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
 CELL_STYLES = {
     CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "blink": False, "legend": "Available"},
     CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Đang mượn"},
+    CELL_RETURN_HERE: {"colors": CELL_RETURN_HERE_COLORS, "blink": False, "legend": "Đặt trả vào đây"},
 }
-LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED)
+LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_RETURN_HERE)
 
 HEADER_HEIGHT = 58
 FOOTER_HEIGHT = 22
@@ -1070,6 +1072,8 @@ class SmartCabinetApp:
     # ================================================================ lưới thiết bị (Cabinet Layout)
     def _cell_state(self, item):
         """Một hàm duy nhất quyết định trạng thái hiển thị của ô."""
+        if item.get("sensor") and item["sensor"] in self.session.return_cells:
+            return CELL_RETURN_HERE   # Ô vàng: chỗ đặt thiết bị vừa Trả
         return CELL_BORROWED if item.get("status") == "borrowed" else CELL_AVAILABLE
 
     def _paint_card(self, card):

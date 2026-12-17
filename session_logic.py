@@ -157,6 +157,19 @@ class SessionLogic:
         """Dòng mượn / trả đã ghi nhận trong Phiên đang mở (chưa gửi)."""
         return [dict(r) for r in self._rows]
 
+    @property
+    def return_cells(self):
+        """
+        Ô vàng: Ô của các thiết bị đã quẹt Trả trong Phiên đang mở (theo thứ tự quẹt), để Người dùng biết đặt
+        thiết bị vào đâu. Thiết bị không gán Ô thì không có. Phiên kết thúc -> rỗng.
+        """
+        cells = []
+        for r in self._rows:
+            dev = self._by_tag.get(r.get("tag"))
+            if r["kind"] == ROW_RETURN and dev and dev["sensor"] and dev["sensor"] not in cells:
+                cells.append(dev["sensor"])
+        return cells
+
     def device(self, tag):
         """Thiết bị theo Tem (bản sao: status, borrower...), hoặc None."""
         dev = self._by_tag.get(tag)

@@ -3,7 +3,7 @@ Test theo thao tác, đầu cuối, bản chỉ RFID: Quẹt thẻ -> cửa -> Q
 (server giả lập). Tủ không có Cảm biến ô: Mượn / Trả chỉ dựa vào lượt Quẹt thiết bị.
 
 Mỗi Phiên chạy trên dữ liệu đọc lại từ server (như gui.py làm sau mỗi Phiên), nên các Phiên nối tiếp nhau
-kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #16.
+kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #17.
 """
 import os
 import threading
@@ -213,6 +213,35 @@ def test_opening_the_door_without_scanning_writes_an_open_row(cab):
     assert rows(cab) == [("open", None, CODE_A, "")]
     assert cab.history()[0]["borrowDate"] and cab.history()[0]["equipmentName"] is None
 
+
+
+# =========================================================================== Ô vàng khi Trả
+def o(cab, rfid):
+    return cab.logic.device(rfid)["sensor"]
+
+
+def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.scan("RFID0002"); cab.close()
+    cab.swipe(CARD_A); cab.door_open()
+    assert cab.logic.return_cells == []
+    cab.scan("RFID0001")
+    assert cab.logic.return_cells == [o(cab, "RFID0001")]          # vàng ngay khi quẹt Trả
+    cab.scan("RFID0003")                                             # Mượn: không vàng
+    cab.scan("RFID0002")
+    assert cab.logic.return_cells == [o(cab, "RFID0001"), o(cab, "RFID0002")]
+    cab.close_door()
+    assert cab.logic.return_cells == [o(cab, "RFID0001"), o(cab, "RFID0002")]   # còn vàng lúc đếm ngược
+    cab.wait(60)
+    assert not cab.logic.in_session and cab.logic.return_cells == []
+
+
+def test_returning_a_device_without_an_Ô_is_recorded_without_a_yellow_cell(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0031"); cab.close()
+    cab.swipe(CARD_A); cab.door_open()
+    assert cab.scan("RFID0031").action == "RETURN"
+    assert cab.logic.return_cells == []
+    cab.close()
+    assert rows(cab)[-1] == ("return", "RFID0031", CODE_A, "")
 
 # =========================================================================== lượt quẹt bị từ chối
 def test_the_reader_repeating_a_tag_within_5_seconds_is_ignored(cab):

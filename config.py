@@ -126,6 +126,7 @@ BORROW_FG = "#991b1b"
 # --- MÀU Ô THIẾT BỊ: (nền, viền, chữ/icon, chấm trạng thái) - GIỮ NGUYÊN màu trạng thái cũ ---
 CELL_AVAILABLE_COLORS = ("#dcfce7", "#4ade80", "#166534", "#22c55e")    # Xanh lá: sẵn sàng trong tủ
 CELL_BORROWED_COLORS = ("#94a3b8", "#475569", "#ffffff", "#475569")     # Xám: đang được mượn
+CELL_RETURN_HERE_COLORS = ("#fde047", "#ca8a04", "#713f12", "#a16207")  # Vàng: vừa quẹt TRẢ, đặt thiết bị vào ô này
 CELL_PROCESSING_COLORS = ("#7c3aed", "#4c1d95", "#ffffff", "#ffffff")   # Tím: đang gửi giao dịch
 BLINK_ALT_BORDER = "#ffffff"  # Viền nhấp nháy của ô đang chờ quét
 CELL_HEIGHT = 44              # Chiều cao mỗi ô (px). 4 tầng x 2 hàng phải vừa màn 600px
