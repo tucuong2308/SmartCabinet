@@ -96,7 +96,7 @@ class SessionLogic:
         self._clock = clock            # giây, đơn điệu: chống đọc lặp, mốc 5 phút
         self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
 
-        self._by_tag = {}               # Tem -> thiết bị {id, sensor, status, borrower, name}
+        self._by_tag = {}               # Tem -> thiết bị {id, cell (tầng, số Ô) hoặc None, status, borrower, name}
         self._door_is_open = False      # cửa đang mở (theo tín hiệu cuối cùng)
         self._recent_tx = {}            # Tem -> giờ (clock) lượt quẹt gần nhất, để bỏ qua đọc lặp
 
@@ -161,19 +161,19 @@ class SessionLogic:
     def return_cells(self):
         """
         Ô vàng: Ô của các thiết bị đã quẹt Trả trong Phiên đang mở (theo thứ tự quẹt), để Người dùng biết đặt
-        thiết bị vào đâu. Thiết bị không gán Ô thì không có. Phiên kết thúc -> rỗng.
+        thiết bị vào đâu. Thiết bị "ngoài sơ đồ" (không có Ô theo Cabinet_Slot) thì không có. Phiên kết thúc -> rỗng.
         """
         cells = []
         for r in self._rows:
             dev = self._by_tag.get(r.get("tag"))
-            if r["kind"] == ROW_RETURN and dev and dev["sensor"] and dev["sensor"] not in cells:
-                cells.append(dev["sensor"])
+            if r["kind"] == ROW_RETURN and dev and dev["cell"] and dev["cell"] not in cells:
+                cells.append(dev["cell"])
         return cells
 
     def returned_here(self, tag):
         """Thiết bị `tag` đã quẹt Trả trong Phiên đang mở và có Ô: Ô của nó sáng vàng."""
         dev = self._by_tag.get(tag)
-        return bool(dev and dev["sensor"]) and any(
+        return bool(dev and dev["cell"]) and any(
             r["kind"] == ROW_RETURN and r.get("tag") == tag for r in self._rows)
 
     def device(self, tag):
@@ -191,7 +191,7 @@ class SessionLogic:
                 continue
             if any(r.get("tag") == tag for r in self._rows):
                 self._before.setdefault(tag, (d.get("status", "available"), d.get("borrower")))   # DB chưa có lượt quẹt
-            self._by_tag[tag] = {"id": tag, "sensor": d.get("sensor") or "", "name": d.get("name"),
+            self._by_tag[tag] = {"id": tag, "cell": d.get("cell"), "name": d.get("name"),
                                  "status": status_after(self._rows, tag, d.get("status", "available")),
                                  "borrower": borrower_after(self._rows, tag, d.get("borrower"))}
 

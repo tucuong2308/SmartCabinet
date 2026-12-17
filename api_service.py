@@ -14,6 +14,7 @@ import requests
 
 from config import API_GET_URL, API_POST_URL, API_PUT_URL, DEFAULT_CABINET_ID, API_TIMEOUT
 import outbox
+from cabinet_layout import place_devices
 
 CONN_ERROR_MSG = "Không thể kết nối đến Máy chủ API!\nVui lòng kiểm tra mạng LAN."
 
@@ -104,23 +105,27 @@ def fetch_cabinets():
 
 def _parse_item(item):
     using_status = _s(item.get("Using_Status")).lower()
-    layer_raw = _s(item.get("Layer"), "1") or "1"
-    try:
-        layer_no = int(float(layer_raw))
-    except ValueError:
-        layer_no = 999
-
     return {
         "id": _s(item.get("RFID_codes")).upper(),
         "name": _s(item.get("controlNo")) or "N/A",
         "vn_name": _s(item.get("VietNamese_Name") or item.get("NameOf_Equipment")),
-        "layer": f"LAYER {layer_raw}",
-        "layer_no": layer_no,
-        "sensor": _s(item.get("Sensor")).upper(),   # Sensor = null -> "" = không có cảm biến
-        "slot": _s(item.get("Cabinet_Slot")),
+        "slot": _s(item.get("Cabinet_Slot")),       # vị trí "Lx-S0y"; "cell" được gán sau khi xếp chỗ
         "status": "borrowed" if using_status == "lending" else "available",
         "raw_data": item,
     }
+
+
+def _locate(items):
+    """Gán cho mỗi thiết bị "cell" = (tầng, số Ô) theo Cabinet_Slot, hoặc None nếu nằm "ngoài sơ đồ"."""
+    placement = place_devices(items)
+    for layer in placement.layers:
+        for cell in layer.cells:
+            if cell.item is not None:
+                cell.item["cell"] = (layer.number, cell.number)
+    for item in placement.outside:
+        item["cell"] = None
+    for problem in placement.problems:
+        print(f"[Cabinet_Slot] cảnh báo, thiết bị ngoài sơ đồ - {problem}")
 
 
 def fetch_cabinet_data(cabinet_id):
@@ -144,6 +149,7 @@ def fetch_cabinet_data(cabinet_id):
         if body is None:
             return [], [], "Máy chủ trả dữ liệu thiết bị không hợp lệ!", ""
         items_data = [_parse_item(it) for it in _extract_list(body)]
+        _locate(items_data)
 
     if not items_data:
         warnings.append(f"Không có thiết bị nào trong tủ {cabinet_id}!")

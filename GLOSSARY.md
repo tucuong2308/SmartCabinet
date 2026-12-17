@@ -27,11 +27,11 @@ Một tủ khóa điện chứa nhiều **Ô**, mở bằng **Quẹt thẻ**.
 _Avoid_: Cabinet, ngăn tủ
 
 **Ô**:
-Vị trí cố định của đúng một **Thiết bị** trong **Tủ**. Quẹt **Trả** một **Thiết bị** thì **Ô** của nó sáng vàng trên màn hình (chỉ chỗ đặt) tới khi **Phiên** kết thúc.
+Vị trí cố định của đúng một **Thiết bị** trong **Tủ**, xác định bằng tầng và số thứ tự trong tầng, lấy từ cột `Cabinet_Slot` (`Lx-S0y` = tầng x, **Ô** số y). Tầng 1–3 có 8 **Ô**, tầng 4 có 9. **Thiết bị** có `Cabinet_Slot` trống, sai dạng hoặc trùng **Ô** với thiết bị khác thì nằm "ngoài sơ đồ", không có **Ô**. Quẹt **Trả** một **Thiết bị** thì **Ô** của nó sáng vàng trên màn hình (chỉ chỗ đặt) tới khi **Phiên** kết thúc.
 _Avoid_: Slot, ngăn
 
 **Thiết bị**:
-Đồ vật được mượn, mang một **Tem** và thuộc về đúng một **Ô**.
+Đồ vật được mượn, mang một **Tem** và thuộc về một **Ô** (trừ khi nằm "ngoài sơ đồ").
 _Avoid_: Equipment, item
 
 **Tem**:

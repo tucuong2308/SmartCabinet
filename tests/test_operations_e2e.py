@@ -198,14 +198,14 @@ def test_borrow_and_return_several_devices_in_one_Phiên_in_scan_order(cab):
     assert cab.equipment("RFID0003")["Using_Status"] == "Lending"
 
 
-def test_a_device_without_an_Ô_can_be_borrowed_and_returned(cab):
+def test_a_device_outside_the_layout_can_be_borrowed_and_returned(cab):
     cab.swipe(CARD_A); cab.door_open()
-    assert cab.scan("RFID0031").accepted
+    assert cab.scan("RFID0034").accepted
     cab.close()
     cab.swipe(CARD_A); cab.door_open()
-    assert cab.scan("RFID0031").action == "RETURN"
+    assert cab.scan("RFID0034").action == "RETURN"
     cab.close()
-    assert rows(cab) == [("borrow", "RFID0031", CODE_A, ""), ("return", "RFID0031", CODE_A, "")]
+    assert rows(cab) == [("borrow", "RFID0034", CODE_A, ""), ("return", "RFID0034", CODE_A, "")]
 
 
 def test_opening_the_door_without_scanning_writes_an_open_row(cab):
@@ -215,8 +215,8 @@ def test_opening_the_door_without_scanning_writes_an_open_row(cab):
 
 
 # =========================================================================== Ô vàng khi Trả
-def cell_of(cab, rfid):
-    return cab.logic.device(rfid)["sensor"]
+# Seed: RFID0001 ở Cabinet_Slot "L1-S01", RFID0002 "L1-S02", RFID0033 "L4-S09"; RFID0034 không có Cabinet_Slot
+OUTSIDE = "RFID0034"
 
 
 def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
@@ -224,31 +224,37 @@ def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
     cab.swipe(CARD_A); cab.door_open()
     assert cab.logic.return_cells == []
     cab.scan("RFID0001")
-    assert cab.logic.return_cells == [cell_of(cab, "RFID0001")]          # vàng ngay khi quẹt Trả
+    assert cab.logic.return_cells == [(1, 1)]                        # vàng ngay khi quẹt Trả
     assert cab.logic.returned_here("RFID0001") and not cab.logic.returned_here("RFID0002")
     cab.scan("RFID0003")                                             # Mượn: không vàng
     cab.scan("RFID0002")
-    assert cab.logic.return_cells == [cell_of(cab, "RFID0001"), cell_of(cab, "RFID0002")]
+    assert cab.logic.return_cells == [(1, 1), (1, 2)]
     cab.close_door()
-    assert cab.logic.return_cells == [cell_of(cab, "RFID0001"), cell_of(cab, "RFID0002")]   # còn vàng lúc đếm ngược
+    assert cab.logic.return_cells == [(1, 1), (1, 2)]                # còn vàng lúc đếm ngược
     cab.wait(60)
     assert not cab.logic.in_session and cab.logic.return_cells == []
 
 
-def test_returning_a_device_without_an_Ô_is_recorded_without_a_yellow_cell(cab):
-    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0031"); cab.close()
+def test_the_yellow_Ô_follows_Cabinet_Slot(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0033"); cab.close()
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0033")
+    assert cab.logic.return_cells == [(4, 9)] and cab.logic.returned_here("RFID0033")
+
+
+def test_returning_a_device_outside_the_layout_is_recorded_without_a_yellow_cell(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan(OUTSIDE); cab.close()
     cab.swipe(CARD_A); cab.door_open()
-    assert cab.scan("RFID0031").action == "RETURN"
-    assert cab.logic.return_cells == [] and not cab.logic.returned_here("RFID0031")
+    assert cab.scan(OUTSIDE).action == "RETURN"
+    assert cab.logic.return_cells == [] and not cab.logic.returned_here(OUTSIDE)
     cab.close()
-    assert rows(cab)[-1] == ("return", "RFID0031", CODE_A, "")
+    assert rows(cab)[-1] == ("return", OUTSIDE, CODE_A, "")
 
 
 def test_yellow_goes_away_when_the_door_was_never_opened(cab):
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
     cab.swipe(CARD_A)
     cab.scan("RFID0001")
-    assert cab.logic.return_cells == [cell_of(cab, "RFID0001")]
+    assert cab.logic.return_cells == [(1, 1)]
     cab.logic.relay_changed(False); cab._end("door_not_opened")
     assert cab.logic.return_cells == [] and not cab.logic.returned_here("RFID0001")
     assert cab.logic.device("RFID0001")["status"] == "borrowed"

@@ -52,9 +52,9 @@ def equipment(api, rfid):
 
 def test_read_endpoints_serve_seed_data(api):
     cabs = get(api, "/apiGet/CabinetCount").json()["data"]
-    assert cabs == [{"Cabinet": CAB, "TotalEquipment": 33}]
+    assert cabs == [{"Cabinet": CAB, "TotalEquipment": 34}]
     rows = get(api, "/apiGet/getEquipment_table", Cabinet=CAB).json()["data"]
-    assert rows[0]["controlNo"] == "ENG-00060" and rows[0]["Sensor"] == "S1"
+    assert rows[0]["controlNo"] == "ENG-00060" and rows[0]["Cabinet_Slot"] == "L1-S01"
     assert get(api, "/apiGet/getEquipment_lending", Cabinet=CAB).status_code == 404
     user = get(api, "/apiGet/getUser", Code_Solenoid="22001").json()
     assert user["result"] == "OK" and user["data"][0]["Code"] == "136392"
@@ -126,5 +126,6 @@ def test_app_api_service_talks_to_mock(api, monkeypatch):
     ok, user = api_service.verify_employee("22001")
     assert ok and user["code"] == "136392"
     items, lending, err, _ = api_service.fetch_cabinet_data(CAB)
-    assert not err and len(items) == 33 and lending == []
-    assert any(i["id"] == "RFID0005" for i in items)
+    assert not err and len(items) == 34 and lending == []
+    cells = {i["id"]: i["cell"] for i in items}
+    assert cells["RFID0005"] == (1, 5) and cells["RFID0033"] == (4, 9) and cells["RFID0034"] is None

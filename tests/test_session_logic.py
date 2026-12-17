@@ -22,8 +22,8 @@ class Clock:
 
 def make(clock=None, borrower=A["code"]):
     logic = SessionLogic(clock=clock or Clock(), wall_clock=lambda: "2026-12-17 08:00:00")
-    logic.set_devices([{"id": "TAG1", "sensor": "S1", "status": "available", "name": "HS-01"},
-                       {"id": "TAG2", "sensor": "S2", "status": "borrowed", "name": "HS-02", "borrower": borrower}])
+    logic.set_devices([{"id": "TAG1", "cell": (1, 1), "status": "available", "name": "HS-01"},
+                       {"id": "TAG2", "cell": (1, 2), "status": "borrowed", "name": "HS-02", "borrower": borrower}])
     return logic
 
 
