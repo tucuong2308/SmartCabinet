@@ -5,7 +5,7 @@ import pigpio
 from config import (WIEGAND_GPIO_0, WIEGAND_GPIO_1, WIEGAND_CHECK_PARITY, DEBUG_MODE,
                     DOOR_GPIO_PINS, DOOR_CLOSED_LEVEL, DOOR_DEBOUNCE_MS, ARDUINO_CLOSE_CMD,
                     DOOR_LAMP_GPIO, DOOR_LAMP_BLINK_AFTER_S, DOOR_LAMP_BLINK_PERIOD_S, DOOR_LAMP_ACTIVE_LEVEL,
-                    ARDUINO_OPEN_CMD, RIM_LOCK_GPIO, RIM_LOCK_ACTIVE_LEVEL, RIM_LOCK_UNLOCK_TIMEOUT_S)
+                    ARDUINO_OPEN_CMD, MEGA_LOCK_INSTALLED, RIM_LOCK_GPIO, RIM_LOCK_ACTIVE_LEVEL, RIM_LOCK_UNLOCK_TIMEOUT_S)
 from gui import SmartCabinetApp
 from hardware import WiegandReader, UHFListener, ArduinoSerialBridge, DoorSensorGPIO, DoorLamp, RimLock, LockSender
 
@@ -51,7 +51,8 @@ def main():
         on_sensor_change=app.handle_sensor_change,
         on_door_change=None if door_from_gpio else on_door,
         on_status_change=app.set_arduino_status,
-        on_relay_change=app.handle_relay_change,
+        # Đã tháo khóa của Mega: relay của Mega không còn khóa gì, bỏ qua RELAY=ON/OFF
+        on_relay_change=app.handle_relay_change if MEGA_LOCK_INSTALLED else None,
     )
     # OPEN / CLOSED tới cả Mega lẫn rim lock; có rim lock thì mất Arduino vẫn mở được tủ
     app.set_arduino_sender(LockSender(arduino_bridge.send_command, rim_lock,
