@@ -103,7 +103,7 @@ class SessionLogic:
         self._reset_phien(user=None)
 
     def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
-                     counting_down=False):
+                     counting_down=False, door_closed=False):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đang mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
@@ -119,6 +119,8 @@ class SessionLogic:
         self._opened_at = opened_at     # giờ mở tủ (wall clock)
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
+        # cửa đã đóng (sau khi mở) trong Phiên này chưa: từ lúc đó hết Ô vàng, kể cả khi cửa mở lại
+        self._door_closed = bool(user) and (door_closed or counting_down)
         self._before = {}               # Tem -> (status, borrower) trước lượt quẹt đầu tiên trong Phiên
 
     # ------------------------------------------------------------ truy vấn cho hiển thị
@@ -161,9 +163,12 @@ class SessionLogic:
     def return_cells(self):
         """
         Ô vàng: Ô của các thiết bị đã quẹt Trả trong Phiên đang mở (theo thứ tự quẹt), để Người dùng biết đặt
-        thiết bị vào đâu. Thiết bị "ngoài sơ đồ" (không có Ô theo Cabinet_Slot) thì không có. Phiên kết thúc -> rỗng.
+        thiết bị vào đâu. Thiết bị "ngoài sơ đồ" (không có Ô theo Cabinet_Slot) thì không có.
+        Cửa đóng (kể cả lúc còn đếm ngược, hay cửa mở lại mà không Quẹt thẻ) hoặc Phiên kết thúc -> rỗng.
         """
         cells = []
+        if self._door_closed:
+            return cells
         for r in self._rows:
             dev = self._by_tag.get(r.get("tag"))
             if r["kind"] == ROW_RETURN and dev and dev["cell"] and dev["cell"] not in cells:
@@ -171,9 +176,9 @@ class SessionLogic:
         return cells
 
     def returned_here(self, tag):
-        """Thiết bị `tag` đã quẹt Trả trong Phiên đang mở và có Ô: Ô của nó sáng vàng."""
+        """Thiết bị `tag` đã quẹt Trả trong Phiên đang mở, có Ô, và cửa chưa đóng: Ô của nó sáng vàng."""
         dev = self._by_tag.get(tag)
-        return bool(dev and dev["cell"]) and any(
+        return not self._door_closed and bool(dev and dev["cell"]) and any(
             r["kind"] == ROW_RETURN and r.get("tag") == tag for r in self._rows)
 
     def device(self, tag):
@@ -303,6 +308,7 @@ class SessionLogic:
         self._door_left_s = self._door_deadline - self._clock() if self._door_ng_at is None else None
         self._door_deadline = None
         self._countdown_deadline = self._clock() + self.countdown_s
+        self._door_closed = True
         return "countdown"
 
     def relay_changed(self, is_on):
@@ -333,7 +339,7 @@ class SessionLogic:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
                 "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None,
-                "counting_down": self._countdown_deadline is not None}
+                "counting_down": self._countdown_deadline is not None, "door_closed": self._door_closed}
 
     def restore(self, state):
         """
@@ -351,7 +357,8 @@ class SessionLogic:
                           door_opened=bool(state.get("door_opened")),
                           door_not_closed=bool(state.get("door_not_closed")),
                           # cửa đang mở lúc khởi động: Phiên tiếp tục như cửa mở, không đếm ngược
-                          counting_down=bool(state.get("counting_down")) and not self._door_is_open)
+                          counting_down=bool(state.get("counting_down")) and not self._door_is_open,
+                          door_closed=bool(state.get("door_closed") or state.get("counting_down")))
         self._before = {r["tag"]: (self._by_tag[r["tag"]]["status"], self._by_tag[r["tag"]].get("borrower"))
                         for r in self._rows if r.get("tag") in self._by_tag}
         for dev in self._by_tag.values():

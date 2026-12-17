@@ -219,7 +219,7 @@ def test_opening_the_door_without_scanning_writes_an_open_row(cab):
 OUTSIDE = "RFID0034"
 
 
-def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
+def test_returning_lights_the_device_s_Ô_yellow_until_the_door_closes(cab):
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.scan("RFID0002"); cab.close()
     cab.swipe(CARD_A); cab.door_open()
     assert cab.logic.return_cells == []
@@ -230,9 +230,28 @@ def test_returning_lights_the_device_s_Ô_yellow_until_the_Phiên_ends(cab):
     cab.scan("RFID0002")
     assert cab.logic.return_cells == [(1, 1), (1, 2)]
     cab.close_door()
-    assert cab.logic.return_cells == [(1, 1), (1, 2)]                # còn vàng lúc đếm ngược
-    cab.wait(60)
-    assert not cab.logic.in_session and cab.logic.return_cells == []
+    assert cab.logic.in_session and cab.logic.return_cells == []     # cửa đóng: hết vàng ngay, dù còn đếm ngược
+    assert not cab.logic.returned_here("RFID0001")
+
+
+def test_yellow_stays_off_when_the_door_opens_again_without_a_card_swipe(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    cab.close_door()
+    cab.door_open()                                                  # khóa không giữ được / cảm biến cửa rung
+    assert cab.logic.in_session and cab.logic.return_cells == []
+    assert not cab.logic.returned_here("RFID0001")
+
+
+def test_yellow_stays_off_after_a_restart_during_the_countdown(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    cab.close_door()
+    saved = cab.logic.snapshot()
+    cab.logic = SessionLogic(clock=cab.clock, wall_clock=cab._wall)
+    cab.reload(); cab.logic.door_changed(False)
+    assert cab.logic.restore(saved)
+    assert cab.logic.in_session and cab.logic.return_cells == []
 
 
 def test_the_yellow_Ô_follows_Cabinet_Slot(cab):

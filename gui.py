@@ -794,6 +794,7 @@ class SmartCabinetApp:
                           user=(self.current_user or {}).get("code"))
             self._cancel_session_timer()
             self._persist_pending()
+            self._repaint_all_cards()    # cửa đóng: tắt Ô vàng ngay, không chờ hết đếm ngược
             self.render_action_panel()
         # "ignored": "CLOSED" khi cửa chưa từng mở trong phiên = báo lại trạng thái/nhiễu
 
