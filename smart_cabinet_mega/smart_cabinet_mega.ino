@@ -20,7 +20,7 @@ const int SENSOR_PINS[30] = {
 const int SENSOR_COUNT = 30;
 
 const unsigned long DOOR_DEBOUNCE_MS   = 150;    // reed phải giữ nguyên 150 ms mới tính
-const unsigned long UNLOCK_TIMEOUT_MS  = 10000;  // mở khóa mà 10 s không ai mở cửa -> khóa lại
+const unsigned long UNLOCK_TIMEOUT_MS  = 30000;  // mở khóa mà 30 s không ai mở cửa -> khóa lại
 const unsigned long RELAY_MAX_ON_MS    = 120000; // bảo vệ cuộn solenoid: tối đa 2 phút
 
 int  previousState[SENSOR_COUNT];
