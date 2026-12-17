@@ -21,7 +21,7 @@ ADMIN_CARD_CODES = []
 SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
 PENDING_REMIND_MS = 10000     # Chu kỳ nhắc khi còn ô đỏ / cửa chưa đóng
 # Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> tự kết thúc phiên để quét thẻ lại được
-# (Arduino tự khóa lại sau 30 s, UNLOCK_TIMEOUT_MS trong firmware; giá trị này là lưới an toàn phía Pi)
+# (Arduino tự khóa lại sau 10 s; giá trị này là lưới an toàn phía Pi)
 DOOR_UNLOCK_TIMEOUT_MS = 30000   # bằng thời gian giữ nhả của rim lock (RIM_LOCK_UNLOCK_TIMEOUT_S)
 UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng phần cứng
 
