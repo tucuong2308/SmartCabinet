@@ -133,6 +133,11 @@ class SessionLogic:
         return self.in_session and self._door_ng_at is not None
 
     @property
+    def waiting_for_door(self):
+        """Đã có lượt quẹt mà cửa chưa mở trong Phiên: lượt quẹt chỉ được lưu nếu cửa mở."""
+        return self.in_session and not self._door_opened and bool(self._rows)
+
+    @property
     def rows(self):
         """Dòng mượn / trả đã ghi nhận trong Phiên đang mở (chưa gửi)."""
         return [dict(r) for r in self._rows]
@@ -328,7 +333,9 @@ class SessionLogic:
         """
         Lượt Quẹt thiết bị. Chấp nhận -> ghi nhận ngay trong Phiên (dòng lịch sử gửi khi Phiên kết thúc):
         thiết bị đang sẵn sàng -> Mượn, đang được mượn -> Trả.
-        Lý do từ chối: no_session, unknown_tag, repeat_read.
+        Lý do từ chối: no_session, unknown_tag, repeat_read,
+          already_scanned: thiết bị đã được quẹt trong Phiên này (mỗi Thiết bị chỉ một lần mỗi Phiên);
+                           action là lượt đã ghi, để lớp ngoài báo lại cho Người dùng.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
@@ -343,6 +350,10 @@ class SessionLogic:
             return ScanDecision(False, "repeat_read", device=dict(dev))
 
         self._recent_tx[tag] = self._clock()
+        done = next((r for r in self._rows if r.get("tag") == tag), None)
+        if done is not None:
+            action = BORROW if done["kind"] == ROW_BORROW else RETURN
+            return ScanDecision(False, "already_scanned", action=action, device=dict(dev))
         self._before.setdefault(tag, (dev["status"], dev.get("borrower")))
         if dev["status"] == "available":
             action, row = BORROW, self._device_row(ROW_BORROW, dev)

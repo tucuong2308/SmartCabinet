@@ -306,3 +306,38 @@ def test_rows_wait_in_the_outbox_while_the_server_is_down_and_keep_their_order(c
     monkeypatch.setattr(api_service, "API_PUT_URL", real.replace("apiPost", "apiPut"))
     assert cab.outbox.flush(lambda r: api_service.send_history_row(r, VERIFIER)[0]).sent == 2
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, "")]
+
+
+# =========================================================================== ticket #14
+def test_scanning_the_same_device_again_in_a_Phiên_is_refused(cab):
+    cab.swipe(CARD_A); cab.door_open()
+    assert cab.scan("RFID0001").accepted
+    decision = cab.scan("RFID0001")                  # sau 5 giây: không còn là đọc lặp
+    assert not decision.accepted and decision.reason == "already_scanned"
+    assert decision.action == "BORROW"               # lượt đã ghi trong Phiên, để màn hình báo lại
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+    assert cab.equipment("RFID0001")["Using_Status"] == "Lending"
+
+
+def test_a_scan_before_the_door_opens_counts_once_the_door_opens(cab):
+    cab.swipe(CARD_A)                                # khóa nhả, cửa chưa mở
+    assert cab.scan("RFID0001").accepted
+    assert cab.logic.waiting_for_door                # màn hình nhắc "Hãy mở cửa để lưu"
+    cab.door_open()
+    assert not cab.logic.waiting_for_door
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+
+
+def test_scans_are_dropped_when_the_lock_closes_without_the_door_opening(cab):
+    cab.swipe(CARD_A); cab.scan("RFID0001"); cab.door_open(); cab.close()   # A đang mượn RFID0001
+    cab.swipe(CARD_B)
+    assert cab.scan("RFID0002").accepted and cab.scan("RFID0001").accepted
+    assert cab.logic.relay_changed(False) == "end"   # Mega tự khóa lại sau 10 giây
+    cab._end("door_not_opened")
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+    assert cab.equipment("RFID0002")["Using_Status"] == "In Use"
+    assert cab.equipment("RFID0001")["LENDING_Requester"] == CODE_A
+    assert cab.logic.device("RFID0002")["status"] == "available"
+    assert cab.logic.device("RFID0001")["status"] == "borrowed"

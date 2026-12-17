@@ -789,6 +789,7 @@ class SmartCabinetApp:
         if decision == "opened":
             self._cancel_unlock_timer()
             self._persist_pending()
+            self.render_action_panel()   # bỏ nhắc "Hãy mở cửa để lưu"
         elif decision == "no_session":
             if is_open and changed:
                 storage.audit("DOOR_OPEN_WITHOUT_SESSION", cabinet=self.selected_cabinet)
@@ -825,11 +826,12 @@ class SmartCabinetApp:
         self._persist_pending()
         self._paint_card(card)
         self.update_summary()
+        open_door = "\nHãy MỞ CỬA để lưu." if self.session.waiting_for_door else ""
         if action == ACTION_BORROW:
-            self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}", RETURN_BTN_BG, 2200)
+            self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}{open_door}", RETURN_BTN_BG, 2200)
         else:
             where = f" vào ô {item['sensor']}" if item.get("sensor") else " vào tủ"
-            self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.",
+            self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\nHãy đặt thiết bị{where}.{open_door}",
                               RETURN_BTN_BG, 2500)
 
     def _show_scan_rejected(self, decision, uhf_id):
@@ -837,6 +839,11 @@ class SmartCabinetApp:
             self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
+        elif decision.reason == "already_scanned":
+            name = (decision.device or {}).get("name", "N/A")
+            self._show_banner(f"⚠️ [{name}] đã ghi {ACTION_LABEL[decision.action]} trong Phiên này.\n"
+                              f"Muốn đổi lại: đóng cửa, chờ hết đếm ngược rồi Quẹt thẻ mở Phiên mới.",
+                              NOTICE_TITLE_FG, 3500)
 
     # ================================================================ gửi dòng lịch sử (outbox)
     def _flush_outbox(self):
@@ -1021,6 +1028,9 @@ class SmartCabinetApp:
             font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w"
         ).pack(fill=tk.X, pady=(0, 2))
 
+        if self.session.waiting_for_door:
+            self._bullet(body, "Đã quẹt thiết bị nhưng cửa chưa mở: hãy MỞ CỬA để lưu, nếu không sẽ không được ghi.",
+                         bg, OVERDUE_ROW_FG, STATUS_BAD)
         instruction = "Quẹt từng thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ (trả xong đặt vào ô của nó)."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
