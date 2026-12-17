@@ -162,3 +162,5 @@ DOOR_OPEN_WARN_S = 60         # Cửa mở quá N giây -> ô "Cửa tủ" trên
 # Mốc tính lỗi "Door not closed": cửa mở trong Phiên quá N giây -> cảnh báo đỏ, Phiên bị NG (vẫn tiếp tục).
 # Cùng người quẹt thẻ lại -> gia hạn thêm N giây kể từ lúc quẹt.
 DOOR_NG_LIMIT_S = 300
+# Đóng cửa (sau khi đã mở) -> tủ khóa, Phiên đếm ngược N giây rồi kết thúc. Trong lúc đếm ngược chỉ Mượn được.
+COUNTDOWN_AFTER_CLOSE_S = 60

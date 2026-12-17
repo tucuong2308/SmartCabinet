@@ -187,7 +187,7 @@ class SmartCabinetApp:
 
         # --- Phiên ---
         self.session = SessionLogic(clock=time.monotonic, repeat_ignore_s=UHF_REPEAT_IGNORE_S,
-                                    door_limit_s=DOOR_NG_LIMIT_S)
+                                    door_limit_s=DOOR_NG_LIMIT_S, countdown_s=COUNTDOWN_AFTER_CLOSE_S)
         self._last_phien_errors = None   # (người, [Kiểu lỗi]) của Phiên vừa kết thúc -> NOTICE tới Phiên sau
         self.workflow_state = self.STATE_SCAN_CARD   # màn chờ khi KHÔNG có Phiên
         # Dòng lịch sử của các Phiên đã kết thúc, chờ gửi lên server (lưu file, khôi phục khi khởi động lại)
@@ -204,6 +204,7 @@ class SmartCabinetApp:
         self.verifying_card = False
         self.loading = False
         self.lbl_door_instruction = None
+        self.lbl_countdown = None
 
         # --- Giao diện ---
         self._api_checked = False      # đã có kết quả tải API lần đầu chưa (header "Connecting...")
@@ -497,6 +498,8 @@ class SmartCabinetApp:
         if decision == "no_session":
             self._go_idle()
             return
+        if decision == "counting_down":
+            return   # cửa đã đóng: đếm ngược tự kết thúc Phiên, không nhắc đóng cửa
 
         # Không tự đóng phiên theo timeout; chỉ nhắc đóng cửa mỗi 10s cho tới khi nhận được "CLOSED"
         self._show_banner("🚪 Vui lòng ĐÓNG CỬA TỦ để kết thúc phiên.", NOTICE_TITLE_FG, 3000)
@@ -515,8 +518,12 @@ class SmartCabinetApp:
         return items
 
     def _session_tick(self):
-        """Thời gian trôi qua: mốc 5 phút của Phiên."""
+        """Thời gian trôi qua: mốc 5 phút và đếm ngược sau khi đóng cửa."""
         decision = self.session.tick()
+        if decision == "countdown_over":
+            self.end_session("countdown_over")
+        elif self.session.countdown_remaining is not None:
+            self._update_countdown_label()
         if decision == "door_alarm":
             storage.audit("DOOR_NOT_CLOSED", cabinet=self.selected_cabinet, user=(self.current_user or {}).get("code"))
             self._persist_pending()
@@ -800,8 +807,13 @@ class SmartCabinetApp:
                 self._door_alarm = True
                 self._cancel_banner()            # cảnh báo cửa ưu tiên hơn mọi banner đang hiện
                 self.render_action_panel()
-        elif decision == "end":
-            self.end_session("door_closed")
+        elif decision == "countdown":
+            # Tủ đã khóa: Phiên còn 1 phút đếm ngược (chỉ Mượn bù được), hết giờ thì tự kết thúc
+            storage.audit("DOOR_CLOSED_COUNTDOWN", cabinet=self.selected_cabinet,
+                          user=(self.current_user or {}).get("code"))
+            self._cancel_session_timer()
+            self._persist_pending()
+            self.render_action_panel()
         # "ignored": "CLOSED" khi cửa chưa từng mở trong phiên = báo lại trạng thái/nhiễu
 
     # ================================================================ quét UHF thiết bị
@@ -849,6 +861,10 @@ class SmartCabinetApp:
             self._show_banner(f"⚠️ [{name}] đã ghi {ACTION_LABEL[decision.action]} trong Phiên này.\n"
                               f"Muốn đổi lại: đóng cửa, chờ hết đếm ngược rồi Quẹt thẻ mở Phiên mới.",
                               NOTICE_TITLE_FG, 3500)
+        elif decision.reason == "return_in_countdown":
+            name = (decision.device or {}).get("name", "N/A")
+            self._show_banner(f"⚠️ [{name}] đang được mượn - tủ đã khóa, không TRẢ được lúc này.\n"
+                              f"Muốn trả, hãy Quẹt thẻ mở Phiên mới.", NOTICE_TITLE_FG, 3500)
 
     # ================================================================ gửi dòng lịch sử (outbox)
     def _flush_outbox(self):
@@ -893,6 +909,7 @@ class SmartCabinetApp:
         for widget in self.action_panel.winfo_children():
             widget.destroy()
         self.lbl_door_instruction = None
+        self.lbl_countdown = None
 
     def _notice_frame(self, bg, border, head_fg, icon_fg, title="NOTICE", symbol=None):
         """Dựng khung ô NOTICE (icon + tiêu đề). Trả về (frame nội dung, hàng tiêu đề)."""
@@ -1015,6 +1032,9 @@ class SmartCabinetApp:
         self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
+        if self.session.countdown_remaining is not None:
+            self._render_countdown()
+            return
         if self.session.door_not_closed:
             self._render_door_not_closed()
             return
@@ -1039,7 +1059,37 @@ class SmartCabinetApp:
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
         instruction = "Quẹt từng thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ (trả xong đặt vào ô của nó)."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
-        self._bullet(body, "Đóng cửa tủ sau khi mượn / trả để kết thúc phiên.", bg, text_fg, dot)
+        self._bullet(body, "Xong thì đóng cửa tủ: Phiên kết thúc khi hết đếm ngược.", bg, text_fg, dot)
+
+    def _render_countdown(self):
+        """Cửa đã đóng, tủ đã khóa: Phiên còn đếm ngược, chỉ Mượn bù được."""
+        bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
+        user = self.current_user or {}
+        body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
+        tk.Button(
+            head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
+            activebackground=ACCENT_BLUE, activeforeground=WHITE,
+            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
+        ).pack(side=tk.RIGHT)
+        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Tủ đã khóa",
+                 font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w").pack(fill=tk.X, pady=(0, 2))
+        self.lbl_countdown = tk.Label(body, text="", font=(FONT_FAMILY, 14, "bold"), bg=bg, fg=NOTICE_HEAD_FG,
+                                      anchor="w")
+        self.lbl_countdown.pack(fill=tk.X)
+        self._update_countdown_label()
+        if self.session.door_not_closed:
+            self._bullet(body, f"Phiên bị lỗi: cửa mở quá {_door_limit_minutes()} phút.", bg, OVERDUE_ROW_FG,
+                         STATUS_BAD)
+        self._bullet(body, "Còn MƯỢN thêm được: quẹt thiết bị đang sẵn sàng.", bg, text_fg, dot)
+        self._bullet(body, "Muốn TRẢ, hãy Quẹt thẻ mở Phiên mới.", bg, text_fg, dot)
+        self.lbl_door_instruction = None
+
+    def _update_countdown_label(self):
+        remaining = self.session.countdown_remaining
+        lbl = getattr(self, "lbl_countdown", None)
+        if remaining is None or lbl is None or not lbl.winfo_exists():
+            return
+        lbl.config(text=f"⏳ Phiên kết thúc sau {remaining // 60}:{remaining % 60:02d}")
 
     def _render_door_not_closed(self):
         """Cửa mở quá mốc trong Phiên: cảnh báo đỏ giữ tới khi Phiên kết thúc (Phiên vẫn thao tác được)."""

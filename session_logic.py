@@ -5,6 +5,7 @@ Module thuần Python: không import Tkinter, phần cứng hay HTTP. Đồng h�
 Lớp ngoài (gui.py) chuyển sự kiện phần cứng vào đây rồi thực hiện quyết định trả về
 (hiện thông báo, gửi lệnh mở khóa, kết thúc Phiên, gửi các dòng lịch sử).
 """
+import math
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -81,14 +82,18 @@ class SessionLogic:
       - Cửa đang mở thì người khác Quẹt thẻ không được nhận (close_door_first).
         Cùng người quẹt lại: trước mốc thì gia hạn thêm 5 phút kể từ lúc quẹt; đã quá mốc thì Phiên cũ kết thúc
         (có lỗi cửa) và mở Phiên mới cho chính người đó.
-      - Phiên kết thúc khi cửa đóng, khi người khác Quẹt thẻ (cửa đã đóng), HOÀN TẤT, hoặc hết giờ mở khóa
+      - Cửa đóng (sau khi đã mở): tủ khóa, Phiên còn đếm ngược countdown_s (1 phút). Trong lúc đếm ngược chỉ
+        Mượn được, quẹt thiết bị đang được mượn bị từ chối (return_in_countdown). Mốc 5 phút xét tại lúc cửa đóng.
+      - Phiên kết thúc khi hết đếm ngược, khi người khác Quẹt thẻ (cửa đã đóng), HOÀN TẤT, hoặc hết giờ mở khóa
         mà cửa chưa mở.
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
-    def __init__(self, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5, door_limit_s=300):
+    def __init__(self, clock=time.monotonic, wall_clock=wall_time, repeat_ignore_s=5, door_limit_s=300,
+                 countdown_s=60):
         self.repeat_ignore_s = repeat_ignore_s
         self.door_limit_s = door_limit_s
+        self.countdown_s = countdown_s
         self._clock = clock            # giây, đơn điệu: chống đọc lặp, mốc 5 phút
         self._wall_clock = wall_clock  # chuỗi giờ ghi vào dòng lịch sử
 
@@ -99,12 +104,17 @@ class SessionLogic:
 
         self._reset_phien(user=None)
 
-    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False):
+    def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
+                     counting_down=False):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
-        # Mốc 5 phút (clock); chỉ có khi cửa đã mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
+        # Mốc 5 phút (clock); chỉ có khi cửa đang mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
         self._door_deadline = None
-        if user and door_opened:
+        # Hết đếm ngược sau khi đóng cửa (clock). Khôi phục sau khi khởi động lại: đếm lại đủ countdown_s.
+        self._countdown_deadline = None
+        if user and counting_down:
+            self._countdown_deadline = self._clock() + self.countdown_s
+        elif user and door_opened:
             self._restart_door_deadline()
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
         self._takeover_swipe_at = None   # lúc người khác Quẹt thẻ (đang chờ xác thực)
@@ -136,6 +146,13 @@ class SessionLogic:
     def waiting_for_door(self):
         """Đã có lượt quẹt mà cửa chưa mở trong Phiên: lượt quẹt chỉ được lưu nếu cửa mở."""
         return self.in_session and not self._door_opened and bool(self._rows)
+
+    @property
+    def countdown_remaining(self):
+        """Số giây còn lại của đếm ngược sau khi đóng cửa (làm tròn lên), hoặc None nếu không đếm ngược."""
+        if not self.in_session or self._countdown_deadline is None:
+            return None
+        return max(0, math.ceil(self._countdown_deadline - self._clock()))
 
     @property
     def rows(self):
@@ -197,7 +214,13 @@ class SessionLogic:
         self._door_deadline = self._clock() + self.door_limit_s
 
     def tick(self):
-        """Thời gian trôi qua (lớp ngoài gọi mỗi giây). door_alarm: đúng một lần khi Phiên vừa bị Door not closed."""
+        """
+        Thời gian trôi qua (lớp ngoài gọi mỗi giây):
+          door_alarm     : đúng một lần khi Phiên vừa bị Door not closed
+          countdown_over : hết đếm ngược sau khi đóng cửa -> lớp ngoài gọi end("countdown_over")
+        """
+        if self.in_session and self._countdown_deadline is not None:
+            return "countdown_over" if self._clock() >= self._countdown_deadline else None
         if not self.in_session or self._door_ng_at is not None or self._door_deadline is None:
             return None
         if self._takeover_swipe_at is not None and self._takeover_swipe_at < self._door_deadline:
@@ -262,20 +285,30 @@ class SessionLogic:
         Trả về:
           opened     : cửa mở trong Phiên (lớp ngoài hủy hẹn giờ mở khóa)
           no_session : cửa đổi trạng thái khi không có Phiên
-          ignored    : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu)
-          end        : cửa đóng -> kết thúc Phiên
+          ignored    : tín hiệu đóng khi cửa chưa từng mở trong Phiên (báo lại trạng thái / nhiễu),
+                       hoặc tín hiệu lặp lại trạng thái đang đếm ngược
+          countdown  : cửa đóng -> tủ khóa, Phiên đếm ngược countdown_s rồi kết thúc (tick -> countdown_over)
         """
         self._door_is_open = is_open
         if not self.in_session:
             return "no_session"
         if is_open:
-            if not self._door_opened:
+            if self._countdown_deadline is not None:
+                self._countdown_deadline = None    # cửa lại mở trong lúc đếm ngược: Phiên tiếp tục như cửa mở
+                if self._door_ng_at is None:
+                    self._restart_door_deadline()
+            elif not self._door_opened:
                 self._restart_door_deadline()   # mốc bắt đầu khi cửa mở
             self._door_opened = True
             return "opened"
-        if not self._door_opened:
+        if not self._door_opened or self._countdown_deadline is not None:
             return "ignored"
-        return "end"
+        # Mốc 5 phút xét tại lúc cửa đóng, thời gian đếm ngược không tính
+        if self._door_ng_at is None and self._door_ng_at_time(self._clock()):
+            self._door_ng_at = self._door_deadline
+        self._door_deadline = None
+        self._countdown_deadline = self._clock() + self.countdown_s
+        return "countdown"
 
     def relay_changed(self, is_on):
         """Khóa nhả (relay tắt) mà cửa chưa mở trong Phiên -> xử lý như hết giờ mở khóa."""
@@ -295,8 +328,13 @@ class SessionLogic:
         return "end" if self.in_session else "no_session"
 
     def session_timed_out(self):
-        """Hết giờ không thao tác. Phiên không tự kết thúc, chỉ nhắc: remind_close_door / no_session."""
-        return "remind_close_door" if self.in_session else "no_session"
+        """
+        Hết giờ không thao tác. Phiên không tự kết thúc, chỉ nhắc: remind_close_door / no_session /
+        counting_down (cửa đã đóng, đang đếm ngược: không nhắc gì).
+        """
+        if not self.in_session:
+            return "no_session"
+        return "counting_down" if self._countdown_deadline is not None else "remind_close_door"
 
     # ------------------------------------------------------------ lưu / khôi phục
     def snapshot(self):
@@ -304,7 +342,8 @@ class SessionLogic:
         if not self.in_session:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
-                "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None}
+                "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None,
+                "counting_down": self._countdown_deadline is not None}
 
     def restore(self, state):
         """
@@ -320,7 +359,8 @@ class SessionLogic:
             return False
         self._reset_phien(user, opened_at=state.get("opened_at"), rows=rows,
                           door_opened=bool(state.get("door_opened")),
-                          door_not_closed=bool(state.get("door_not_closed")))
+                          door_not_closed=bool(state.get("door_not_closed")),
+                          counting_down=bool(state.get("counting_down")))
         self._before = {r["tag"]: (self._by_tag[r["tag"]]["status"], self._by_tag[r["tag"]].get("borrower"))
                         for r in self._rows if r.get("tag") in self._by_tag}
         for dev in self._by_tag.values():
@@ -336,6 +376,7 @@ class SessionLogic:
         Lý do từ chối: no_session, unknown_tag, repeat_read,
           already_scanned: thiết bị đã được quẹt trong Phiên này (mỗi Thiết bị chỉ một lần mỗi Phiên);
                            action là lượt đã ghi, để lớp ngoài báo lại cho Người dùng.
+          return_in_countdown: cửa đã đóng, đang đếm ngược -> chỉ Mượn được; muốn Trả phải Quẹt thẻ mở Phiên mới.
         """
         if not self.in_session:
             return ScanDecision(False, "no_session")
@@ -354,6 +395,8 @@ class SessionLogic:
         if done is not None:
             action = BORROW if done["kind"] == ROW_BORROW else RETURN
             return ScanDecision(False, "already_scanned", action=action, device=dict(dev))
+        if self._countdown_deadline is not None and dev["status"] != "available":
+            return ScanDecision(False, "return_in_countdown", action=RETURN, device=dict(dev))
         self._before.setdefault(tag, (dev["status"], dev.get("borrower")))
         if dev["status"] == "available":
             action, row = BORROW, self._device_row(ROW_BORROW, dev)

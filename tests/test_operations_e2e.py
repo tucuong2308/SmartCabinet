@@ -3,7 +3,7 @@ Test theo thao tác, đầu cuối, bản chỉ RFID: Quẹt thẻ -> cửa -> Q
 (server giả lập). Tủ không có Cảm biến ô: Mượn / Trả chỉ dựa vào lượt Quẹt thiết bị.
 
 Mỗi Phiên chạy trên dữ liệu đọc lại từ server (như gui.py làm sau mỗi Phiên), nên các Phiên nối tiếp nhau
-kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13.
+kiểm tra được cả bảng lịch sử lẫn bảng current. Quy tắc: spec issue #12, ticket #13 - #17.
 """
 import os
 import threading
@@ -96,16 +96,25 @@ class Cabinet:
         return decision
 
     def wait(self, seconds):
+        """Thời gian trôi qua, mỗi giây một tick như gui.py; hết đếm ngược thì Phiên kết thúc."""
         result = None
         for _ in range(int(seconds)):
             self.clock.t += 1
-            result = self.logic.tick() or result
+            event = self.logic.tick()
+            if event == "countdown_over":
+                self._end("countdown_over")
+            result = event or result
         return result
 
+    def close_door(self):
+        """Đóng cửa: tủ khóa, Phiên còn 1 phút đếm ngược."""
+        return self.logic.door_changed(False)
+
     def close(self):
-        decision = self.logic.door_changed(False)
-        if decision == "end":
-            self._end("door_closed")
+        """Đóng cửa rồi chờ hết đếm ngược: Phiên kết thúc, dòng lịch sử lên server."""
+        decision = self.close_door()
+        if decision == "countdown":
+            self.wait(60)
         return decision
 
     def _end(self, reason):
@@ -150,7 +159,7 @@ def rows(cab):
 def test_scanning_an_available_device_borrows_it(cab):
     cab.swipe(CARD_A); cab.door_open()
     assert cab.scan("RFID0001").accepted
-    assert cab.close() == "end"
+    assert cab.close() == "countdown"
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
     eq = cab.equipment("RFID0001")
     assert eq["Using_Status"] == "Lending" and eq["LENDING_Requester"] == CODE_A
@@ -306,6 +315,77 @@ def test_scans_are_dropped_when_the_lock_closes_without_the_door_opening(cab):
     assert cab.equipment("RFID0001")["LENDING_Requester"] == CODE_A
     assert cab.logic.device("RFID0002")["status"] == "available"
     assert cab.logic.device("RFID0001")["status"] == "borrowed"
+
+
+# =========================================================================== đếm ngược 1 phút sau khi đóng cửa
+def test_closing_the_door_keeps_the_Phiên_for_1_minute_then_saves(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    assert cab.close_door() == "countdown"
+    assert cab.logic.in_session and cab.logic.countdown_remaining == 60
+    cab.wait(59)
+    assert cab.logic.in_session and cab.logic.countdown_remaining == 1
+    assert cab.history() == []                       # chưa gửi gì trong lúc đếm ngược
+    cab.wait(1)
+    assert not cab.logic.in_session
+    assert cab.ended[-1]["reason"] == "countdown_over"
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+
+
+def test_borrowing_during_the_countdown_is_recorded(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    cab.close_door()
+    cab.wait(20)
+    decision = cab.scan("RFID0002")
+    assert decision.accepted and decision.action == "BORROW"
+    cab.wait(60)
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, "")]
+
+
+def test_returning_during_the_countdown_is_refused(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close()
+    cab.swipe(CARD_A); cab.door_open(); cab.close_door()
+    decision = cab.scan("RFID0001")
+    assert not decision.accepted and decision.reason == "return_in_countdown"
+    assert cab.logic.device("RFID0001")["status"] == "borrowed"
+    cab.wait(60)
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("open", None, CODE_A, "")]
+    assert cab.equipment("RFID0001")["Using_Status"] == "Lending"
+
+
+def test_finishing_during_the_countdown_ends_the_Phiên_at_once(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    cab.wait(5)
+    assert cab.logic.finish_requested() == "end"
+    cab._end("user_finish")
+    assert not cab.logic.in_session
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+
+
+def test_5_minute_mark_is_judged_when_the_door_closes_not_after_the_countdown(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    cab.wait(280)
+    cab.close_door()
+    assert cab.wait(60) != "door_alarm"              # 280 s + 60 s đếm ngược: vẫn không lỗi cửa
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0002")
+    cab.wait(301)
+    cab.close()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, DNC)]
+
+
+def test_restart_during_the_countdown_resumes_it(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    cab.wait(30)
+    state = cab.logic.snapshot()
+
+    fresh = SessionLogic(clock=cab.clock, wall_clock=cab._wall)
+    cab.logic = fresh
+    cab.reload()
+    fresh.door_changed(False)
+    assert fresh.restore(state)
+    assert fresh.countdown_remaining == 60           # khởi động lại: đếm lại đủ 1 phút
+    assert fresh.device_scanned("RFID0002").accepted
+    cab.wait(60)
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, "")]
 
 
 # =========================================================================== khởi động lại / mất mạng

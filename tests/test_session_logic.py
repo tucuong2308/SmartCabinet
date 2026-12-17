@@ -45,8 +45,8 @@ def wait(logic, clock, seconds):
 
 
 def close(logic):
-    assert logic.door_changed(False) == "end"
-    return [(r["kind"], r["tag"], r["user"]["code"], r["ng_name"]) for r in logic.end("door_closed")["rows"]]
+    assert logic.door_changed(False) == "countdown"
+    return [(r["kind"], r["tag"], r["user"]["code"], r["ng_name"]) for r in logic.end("countdown_over")["rows"]]
 
 
 def test_closing_right_at_the_deadline_without_a_tick_still_counts():
