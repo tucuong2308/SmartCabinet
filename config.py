@@ -20,7 +20,7 @@ SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
 PENDING_REMIND_MS = 10000     # Chu kỳ nhắc đóng cửa
 # Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> tự kết thúc phiên để quét thẻ lại được
 # (Arduino tự khóa lại sau 10 s; giá trị này là lưới an toàn phía Pi)
-DOOR_UNLOCK_TIMEOUT_MS = 15000
+DOOR_UNLOCK_TIMEOUT_MS = 30000   # bằng thời gian giữ nhả của rim lock (RIM_LOCK_UNLOCK_TIMEOUT_S)
 UI_POLL_MS = 50               # Chu kỳ GUI lấy sự kiện từ các luồng phần cứng
 
 # --- LƯU TRẠNG THÁI & NHẬT KÝ ---
@@ -55,7 +55,7 @@ DOOR_LAMP_ACTIVE_LEVEL = 1     # 1: mức HIGH làm đèn sáng; module relay k�
 # None = không dùng rim lock.
 RIM_LOCK_GPIO = 18
 RIM_LOCK_ACTIVE_LEVEL = 1      # 1: relay kích mức HIGH; module relay kích mức thấp thì đặt 0
-RIM_LOCK_UNLOCK_TIMEOUT_S = 10 # nhả khóa mà không ai mở cửa trong N giây -> khóa lại (như Mega)
+RIM_LOCK_UNLOCK_TIMEOUT_S = 30 # nhả khóa mà không ai mở cửa trong N giây -> khóa lại
 
 # Nếu biết chính xác tên thiết bị UHF (xem bằng `python3 -m evdev.evtest`), điền vào đây để không bắt nhầm bàn phím thật
 UHF_DEVICE_NAME = ""
