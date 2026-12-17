@@ -268,14 +268,6 @@ def test_a_card_swiped_while_the_door_is_open_without_a_Phiên_is_refused(cab):
     assert cab.swipe(CARD_A) == "verify" and cab.logic.user["code"] == CODE_A
 
 
-def test_finishing_before_the_door_was_opened_saves_nothing(cab):
-    cab.swipe(CARD_A); cab.scan("RFID0001")
-    assert cab.logic.finish_requested() == "end"
-    assert cab._end("user_finish")["rows"] == []
-    assert cab.history() == []
-    assert cab.logic.device("RFID0001")["status"] == "available"
-
-
 def test_other_card_is_refused_while_the_door_is_open(cab):
     cab.swipe(CARD_A); cab.door_open()
     assert cab.swipe(CARD_B) == "close_door_first"
@@ -378,15 +370,6 @@ def test_returning_during_the_countdown_is_refused(cab):
     cab.wait(60)
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("open", None, CODE_A, "")]
     assert cab.equipment("RFID0001")["Using_Status"] == "Lending"
-
-
-def test_finishing_during_the_countdown_ends_the_Phiên_at_once(cab):
-    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
-    cab.wait(5)
-    assert cab.logic.finish_requested() == "end"
-    cab._end("user_finish")
-    assert not cab.logic.in_session
-    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
 
 
 def test_5_minute_mark_is_judged_when_the_door_closes_not_after_the_countdown(cab):

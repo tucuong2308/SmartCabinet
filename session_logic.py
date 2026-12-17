@@ -83,8 +83,8 @@ class SessionLogic:
         Cửa đóng thì Quẹt thẻ (của ai cũng được, kể cả lúc đếm ngược) mở Phiên mới; không có gia hạn.
       - Cửa đóng (sau khi đã mở): tủ khóa, Phiên còn đếm ngược countdown_s (1 phút). Trong lúc đếm ngược chỉ
         Mượn được, quẹt thiết bị đang được mượn bị từ chối (return_after_close). Mốc 5 phút xét tại lúc cửa đóng.
-      - Phiên kết thúc khi hết đếm ngược, khi có người Quẹt thẻ (cửa đóng), HOÀN TẤT, hoặc hết giờ mở khóa
-        mà cửa chưa mở. Phiên mà cửa chưa từng mở thì không ghi gì, dù kết thúc vì lý do nào.
+      - Phiên kết thúc khi hết đếm ngược, khi có người Quẹt thẻ (cửa đóng), hoặc hết giờ mở khóa
+        mà cửa chưa mở (không có nút kết thúc bằng tay). Phiên mà cửa chưa từng mở thì không ghi gì, dù kết thúc vì lý do nào.
     Các hàm sự kiện trả về quyết định; khi quyết định là "end", lớp ngoài gọi end(reason).
     """
 
@@ -297,10 +297,6 @@ class SessionLogic:
         if not self.in_session or self._door_opened:
             return None
         return "end"
-
-    def finish_requested(self):
-        """Nút HOÀN TẤT: no_session / end."""
-        return "end" if self.in_session else "no_session"
 
     def session_timed_out(self):
         """

@@ -541,14 +541,6 @@ class SmartCabinetApp:
             self.workflow_state = self.STATE_SCAN_CARD
         self.render_action_panel()
 
-    def request_finish(self):
-        """Nút HOÀN TẤT."""
-        decision = self.session.finish_requested()
-        if decision == "no_session":
-            self._go_idle()
-            return
-        self.end_session("user_finish")
-
     def end_session(self, reason):
         was_in_session = self.session.in_session
         self._cancel_session_timer()
@@ -1010,7 +1002,7 @@ class SmartCabinetApp:
         self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
         self._bullet(body, "Quẹt thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ.", bg,
                      NOTICE_TEXT_FG, NOTICE_ICON)
-        self._bullet(body, "Đóng cửa tủ sau khi hoàn tất.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Đóng cửa tủ khi xong.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
         if self.session.countdown_remaining is not None:
@@ -1022,8 +1014,7 @@ class SmartCabinetApp:
         bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
         user = self.current_user or {}
 
-        body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
-        self._finish_button(head)
+        body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
 
         tk.Label(
             body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})"
@@ -1038,20 +1029,11 @@ class SmartCabinetApp:
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
         self._bullet(body, "Xong thì đóng cửa tủ: Phiên kết thúc khi hết đếm ngược.", bg, text_fg, dot)
 
-    def _finish_button(self, head):
-        """Nút HOÀN TẤT ở hàng tiêu đề ô NOTICE (Phiên đang mở)."""
-        tk.Button(
-            head, text="✔ HOÀN TẤT", font=(FONT_FAMILY, 10, "bold"), bg=PRIMARY_BLUE, fg=WHITE, bd=0,
-            activebackground=ACCENT_BLUE, activeforeground=WHITE,
-            relief=tk.FLAT, padx=10, pady=5, cursor="hand2", command=self.request_finish
-        ).pack(side=tk.RIGHT)
-
     def _render_countdown(self):
         """Cửa đã đóng, tủ đã khóa: Phiên còn đếm ngược, chỉ Mượn được."""
         bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
         user = self.current_user or {}
-        body, head = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
-        self._finish_button(head)
+        body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
         tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Tủ đã khóa",
                  font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w").pack(fill=tk.X, pady=(0, 2))
         self.lbl_countdown = tk.Label(body, text="", font=(FONT_FAMILY, 14, "bold"), bg=bg, fg=NOTICE_HEAD_FG,
@@ -1076,8 +1058,7 @@ class SmartCabinetApp:
         """Cửa mở quá mốc trong Phiên: cảnh báo đỏ giữ tới khi Phiên kết thúc (Phiên vẫn thao tác được)."""
         bg = PENDING_BG
         user = self.current_user or {}
-        body, head = self._notice_frame(bg, bg, WHITE, WHITE, title="Door not closed", symbol="alarm")
-        self._finish_button(head)
+        body, _ = self._notice_frame(bg, bg, WHITE, WHITE, title="Door not closed", symbol="alarm")
         tk.Label(body, text=f"Cửa tủ mở quá {_door_limit_minutes()} phút! Vui lòng đóng cửa ngay.",
                  font=(FONT_FAMILY, 12, "bold"), bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)
@@ -1800,7 +1781,6 @@ class SmartCabinetApp:
         print("⚠️ DEBUG_MODE đang BẬT - phím test hoạt động. Tắt trước khi triển khai!")
         test_user = {"code": "TEST001", "name": "Test User", "dept": "TEST", "card_code": "TEST001"}
         self.root.bind("<Escape>", lambda e: self.exit_app())
-        self.root.bind("<space>", lambda e: self.request_finish())
         self.root.bind("<F5>", lambda e: self._on_refresh_clicked())
         self.root.bind("1", lambda e: self._open_session(dict(test_user))
                        if not self.session.in_session and self.workflow_state == self.STATE_SCAN_CARD else None)
