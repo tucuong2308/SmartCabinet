@@ -16,7 +16,7 @@ from config import API_GET_URL, API_POST_URL, API_PUT_URL, DEFAULT_CABINET_ID, A
 import outbox
 from cabinet_layout import place_devices
 
-CONN_ERROR_MSG = "Không thể kết nối đến Máy chủ API!\nVui lòng kiểm tra mạng LAN."
+CONN_ERROR_MSG = "Cannot connect to the API server!\nPlease check the LAN."
 
 
 # =================================================================== tiện ích
@@ -50,7 +50,7 @@ def _error_text(res):
     if isinstance(body, dict) and body.get("message"):
         return str(body["message"])
     if res.status_code == 405 and body is None:
-        return "Server chặn phương thức (405) - kiểm tra web.config / WebDAV trên IIS"
+        return "Server blocked the method (405) - check web.config / WebDAV on IIS"
     return f"HTTP {res.status_code}"
 
 
@@ -95,10 +95,10 @@ def fetch_cabinets():
     if res is None:
         return [], CONN_ERROR_MSG
     if res.status_code != 200:
-        return [], f"Lỗi API danh sách tủ: {_error_text(res)}"
+        return [], f"Cabinet list API error: {_error_text(res)}"
     body = _json(res)
     if body is None:
-        return [], "Máy chủ trả dữ liệu tủ không hợp lệ!"
+        return [], "The server returned invalid cabinet data!"
     data = _extract_list(body)
     return (data or [{"Cabinet": DEFAULT_CABINET_ID, "TotalEquipment": 0}]), ""
 
@@ -143,25 +143,25 @@ def fetch_cabinet_data(cabinet_id):
     if res.status_code == 404:          # server trả 404 khi tủ không có thiết bị
         items_data = []
     elif res.status_code != 200:
-        return [], [], f"Lỗi API Tủ ({cabinet_id}): {_error_text(res)}", ""
+        return [], [], f"Cabinet API error ({cabinet_id}): {_error_text(res)}", ""
     else:
         body = _json(res)
         if body is None:
-            return [], [], "Máy chủ trả dữ liệu thiết bị không hợp lệ!", ""
+            return [], [], "The server returned invalid device data!", ""
         items_data = [_parse_item(it) for it in _extract_list(body)]
         _assign_cells(items_data)
 
     if not items_data:
-        warnings.append(f"Không có thiết bị nào trong tủ {cabinet_id}!")
+        warnings.append(f"No devices in cabinet {cabinet_id}!")
 
     lending_data = []
     res, _ = _call("GET", f"{API_GET_URL}/getEquipment_lending", params={"Cabinet": cabinet_id}, retries=1)
     if res is None:
-        warnings.append("Không tải được danh sách đang mượn.")
+        warnings.append("Could not load the borrowing list.")
     elif res.status_code == 200:
         lending_data = _extract_list(_json(res) or {})
     elif res.status_code != 404:        # 404 = không có thiết bị nào đang mượn
-        warnings.append(f"Lỗi API Lịch sử mượn: {_error_text(res)}")
+        warnings.append(f"Borrowing history API error: {_error_text(res)}")
 
     return items_data, lending_data, "", "\n".join(warnings)
 
@@ -170,18 +170,18 @@ def verify_employee(card_code):
     """Kiểm tra mã thẻ nhân viên (Code_Solenoid). Trả về (is_valid, user_info_dict hoặc error_msg)."""
     res, _ = _call("GET", f"{API_GET_URL}/getUser", params={"Code_Solenoid": card_code}, retries=1)
     if res is None:
-        return False, "Không thể kết nối đến máy chủ!"
+        return False, "Cannot connect to the server!"
     if res.status_code == 404:
-        return False, "Không tìm thấy thông tin nhân viên!"
+        return False, "Employee not found!"
     if res.status_code != 200:
-        return False, f"Lỗi phản hồi máy chủ: {_error_text(res)}"
+        return False, f"Server response error: {_error_text(res)}"
 
     body = _json(res)
     if not isinstance(body, dict) or body.get("result") != "OK":
-        return False, "Mã thẻ không tồn tại trong hệ thống!"
+        return False, "Card code not found in the system!"
     users = _extract_list(body)
     if not users:
-        return False, "Mã thẻ không tồn tại trong hệ thống!"
+        return False, "Card code not found in the system!"
     u = users[0]
 
     return True, {
@@ -222,12 +222,12 @@ def send_history_row(row, return_verifier):
     elif kind == "open":
         method, url = "POST", f"{API_POST_URL}/openCabinet"
     else:
-        return outbox.DROP, f"Kiểu dòng không hợp lệ: {kind!r}"
+        return outbox.DROP, f"Invalid row kind: {kind!r}"
 
     # Không tự thử lại ở đây: outbox gửi lại sau; nếu lần trước thực ra đã ghi, server trả 409 -> DROP
     res, err = _call(method, url, payload=payload)
     if res is None:
-        return outbox.RETRY, f"Lỗi kết nối: {err}"
+        return outbox.RETRY, f"Connection error: {err}"
     if res.status_code == 200:
         return outbox.OK, "OK"
     if res.status_code >= 500 or _route_missing(res):

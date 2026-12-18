@@ -17,8 +17,8 @@ from outbox import DROP, RETRY, Outbox
 from cabinet_layout import GRID_SUBCOLS, GRID_SUBROWS, place_devices
 from session_logic import BORROW as ACTION_BORROW, RETURN as ACTION_RETURN, SessionLogic, status_after
 
-ACTION_LABEL = {ACTION_BORROW: "MƯỢN", ACTION_RETURN: "TRẢ"}
-OPEN_DOOR_TO_SAVE = "Hãy MỞ CỬA để lưu"   # đã quẹt thiết bị mà cửa chưa mở: chỉ được ghi nếu cửa mở
+ACTION_LABEL = {ACTION_BORROW: "BORROW", ACTION_RETURN: "RETURN"}
+OPEN_DOOR_TO_SAVE = "OPEN THE DOOR to save"   # đã quẹt thiết bị mà cửa chưa mở: chỉ được ghi nếu cửa mở
 
 # Trạng thái hiển thị của 1 ô (bản chỉ RFID: chỉ theo trạng thái thiết bị, không có cảm biến ô)
 CELL_AVAILABLE = "available"
@@ -28,8 +28,8 @@ CELL_RETURN_HERE = "return_here"   # vừa quẹt Trả trong Phiên: chỉ ch�
 # state -> màu (nền, viền, chữ/icon, chấm), nhấp nháy, chú thích. Trạng thái chỉ thể hiện bằng MÀU ô.
 CELL_STYLES = {
     CELL_AVAILABLE:  {"colors": CELL_AVAILABLE_COLORS, "blink": False, "legend": "Available"},
-    CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Đang mượn"},
-    CELL_RETURN_HERE: {"colors": CELL_RETURN_HERE_COLORS, "blink": False, "legend": "Đặt trả vào đây"},
+    CELL_BORROWED:   {"colors": CELL_BORROWED_COLORS, "blink": False, "legend": "Borrowed"},
+    CELL_RETURN_HERE: {"colors": CELL_RETURN_HERE_COLORS, "blink": False, "legend": "Return here"},
 }
 LEGEND_ORDER = (CELL_AVAILABLE, CELL_BORROWED, CELL_RETURN_HERE)
 
@@ -67,9 +67,9 @@ def _device_label(item):
 
 
 def _where_to_put(item):
-    """Chỗ đặt thiết bị khi Trả, theo Cabinet_Slot: ' vào tầng 2, ô 3' hoặc ' vào tủ' nếu ngoài sơ đồ."""
+    """Chỗ đặt thiết bị khi Trả, theo Cabinet_Slot: ' in layer 2, slot 3' hoặc ' in the cabinet' nếu ngoài sơ đồ."""
     cell = item.get("cell")
-    return f" vào tầng {cell[0]}, ô {cell[1]}" if cell else " vào tủ"
+    return f" in layer {cell[0]}, slot {cell[1]}" if cell else " in the cabinet"
 
 
 def _fmt_time(raw):
@@ -135,9 +135,9 @@ def _short_name(name):
 
 # Emoji đầu thông báo -> icon vẽ sẵn + tiêu đề (font DejaVu trên Pi không có emoji màu)
 _EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+[ \t]*")
-_SYMBOLS = (("✅", "ok", "THÀNH CÔNG"), ("❌", "error", "LỖI"), ("🚨", "alarm", "CẢNH BÁO"),
-            ("⚠", "warn", "CẢNH BÁO"), ("🚪", "door", "CỬA TỦ"), ("🔓", "unlock", "MỞ KHÓA"),
-            ("🔒", "lock", "ĐÃ KHÓA"), ("⏳", "wait", "ĐANG XỬ LÝ"))
+_SYMBOLS = (("✅", "ok", "SUCCESS"), ("❌", "error", "ERROR"), ("🚨", "alarm", "WARNING"),
+            ("⚠", "warn", "WARNING"), ("🚪", "door", "CABINET DOOR"), ("🔓", "unlock", "UNLOCKED"),
+            ("🔒", "lock", "LOCKED"), ("⏳", "wait", "PROCESSING"))
 
 
 def _split_symbol(message):
@@ -388,18 +388,18 @@ class SmartCabinetApp:
     def update_system_status_ui(self):
         """Ô trạng thái trên header: System Online / Warning / Error (+ chi tiết trong Settings)."""
         if not self._api_checked:
-            view = ("warn", "Connecting...", "Đang kết nối máy chủ")
+            view = ("warn", "Connecting...", "Connecting to server")
         else:
             problems = []
             if not self.api_connected:
-                problems.append(("bad", "Server API mất kết nối"))
+                problems.append(("bad", "Server API disconnected"))
             if not self.arduino_connected:
                 # có rim lock thì tủ vẫn mở được khi mất Arduino: chỉ cảnh báo
                 problems.append(("warn" if RIM_LOCK_GPIO is not None else "bad", "Arduino Mega offline"))
             if not self.rfid_connected:
-                problems.append(("warn", "Đầu đọc UHF offline"))
+                problems.append(("warn", "UHF reader offline"))
             if not self.wiegand_connected:
-                problems.append(("warn", "Đầu đọc thẻ offline"))
+                problems.append(("warn", "Card reader offline"))
             if not problems:
                 view = ("ok", "System Online", "All systems operational")
             else:
@@ -441,7 +441,7 @@ class SmartCabinetApp:
                 result.update(items=items, lending=lending, error=err, warning=warn)
         except Exception as e:
             traceback.print_exc()
-            result["error"] = f"Lỗi hệ thống không xác định: {e}"
+            result["error"] = f"Unexpected system error: {e}"
         self._post(self._on_fetch_complete, result, reset_state)
 
     def _on_fetch_complete(self, result, reset_state):
@@ -455,7 +455,7 @@ class SmartCabinetApp:
             if in_session and self.items_data:
                 # Đang có phiên: giữ dữ liệu cũ để không làm hỏng phiên
                 self.update_system_status_ui()
-                self._show_banner(f"⚠️ Không tải lại được dữ liệu: {result['error']}\n(Tiếp tục dùng dữ liệu cũ)",
+                self._show_banner(f"⚠️ Could not reload data: {result['error']}\n(Still using the previous data)",
                                   NOTICE_TITLE_FG, 3000)
                 return
             self.api_error_msg = result["error"]
@@ -510,7 +510,7 @@ class SmartCabinetApp:
             return   # cửa đã đóng: đếm ngược tự kết thúc Phiên, không nhắc đóng cửa
 
         # Không tự đóng phiên theo timeout; chỉ nhắc đóng cửa mỗi 10s cho tới khi nhận được "CLOSED"
-        self._show_banner("🚪 Vui lòng ĐÓNG CỬA TỦ để kết thúc phiên.", NOTICE_TITLE_FG, 3000)
+        self._show_banner("🚪 Please CLOSE THE CABINET DOOR to end the session.", NOTICE_TITLE_FG, 3000)
         self._reset_session_timer(PENDING_REMIND_MS)
 
     def _with_unsent_rows(self, items):
@@ -632,13 +632,13 @@ class SmartCabinetApp:
             self._reject_card_door_open(card_code)
             return
         if not self.session.in_session and self.workflow_state == self.STATE_SELECT_CABINET:
-            self._show_banner("⚠️ Vui lòng CHỌN TỦ trước khi quẹt thẻ.", NOTICE_TITLE_FG, 2200)
+            self._show_banner("⚠️ Please SELECT A CABINET before swiping your card.", NOTICE_TITLE_FG, 2200)
             return
         if self.verifying_card:
             return   # đang xác thực lượt quẹt trước (lượt đó giữ mốc của nó)
         if self.api_error_msg or self.loading:
             if self.api_error_msg:
-                self._show_banner(f"⚠️ Hệ thống đang lỗi, chưa thể mở tủ.\n{self.api_error_msg}", EXIT_BG, 3000)
+                self._show_banner(f"⚠️ System error, the cabinet cannot be opened.\n{self.api_error_msg}", EXIT_BG, 3000)
             return
 
         self.verifying_card = True
@@ -648,7 +648,7 @@ class SmartCabinetApp:
     def _reject_card_door_open(self, card_code):
         storage.audit("CARD_REJECTED_DOOR_OPEN", card=card_code, cabinet=self.selected_cabinet,
                       user=(self.current_user or {}).get("code"))
-        self._show_banner("⚠️ Tủ đang MỞ - chưa nhận thẻ.\nVui lòng ĐÓNG CỬA TỦ rồi quẹt thẻ lại.",
+        self._show_banner("⚠️ The cabinet is OPEN - card not accepted.\nPlease CLOSE THE DOOR and swipe again.",
                           NOTICE_TITLE_FG, 3000)
 
     def _remember_employee_name(self, code, name):
@@ -664,14 +664,14 @@ class SmartCabinetApp:
             is_valid, result = api_service.verify_employee(card_code)
         except Exception as e:
             traceback.print_exc()
-            is_valid, result = False, f"Lỗi hệ thống: {e}"
+            is_valid, result = False, f"System error: {e}"
         self._post(self._on_verify_result, card_code, is_valid, result)
 
     def _on_verify_result(self, card_code, is_valid, result):
         self.verifying_card = False
         if not is_valid:
             storage.audit("AUTH_DENIED", card=card_code, reason=result)
-            self._show_banner(f"⚠️ TỪ CHỐI TRUY CẬP\nMã thẻ: {card_code} - {result}", EXIT_BG, 3000)
+            self._show_banner(f"⚠️ ACCESS DENIED\nCard: {card_code} - {result}", EXIT_BG, 3000)
             return
         self._remember_employee_name(result.get("code"), result.get("name"))
         if self.session.door_is_open:
@@ -709,7 +709,7 @@ class SmartCabinetApp:
         if not self.send_arduino_cmd(ARDUINO_OPEN_CMD):
             storage.audit("OPEN_CMD_FAILED", cabinet=self.selected_cabinet,
                           user=(user or self.current_user or {}).get("code"), arduino=self.arduino_connected)
-            self._show_banner("❌ Không gửi được lệnh mở khóa (mất kết nối Arduino).\nVui lòng thử lại sau vài giây.",
+            self._show_banner("❌ Could not send the unlock command (Arduino disconnected).\nPlease try again in a few seconds.",
                               EXIT_BG, 3500)
             return False
         self._arm_unlock_timer()
@@ -730,7 +730,7 @@ class SmartCabinetApp:
         if self.send_arduino_cmd:
             self.send_arduino_cmd(ARDUINO_CLOSE_CMD)   # khóa lại cả rim lock (nếu Mega tự khóa trước)
         self.end_session("door_not_opened")
-        self._show_banner("🔒 Cửa chưa được mở nên tủ đã khóa lại.\nVui lòng quẹt thẻ lại.", NOTICE_TITLE_FG, 3500)
+        self._show_banner("🔒 The door was not opened, so the cabinet locked again.\nPlease swipe your card again.", NOTICE_TITLE_FG, 3500)
 
     def _open_session(self, user_info):
         if self.workflow_state == self.STATE_SCAN_CARD and not self._send_open(user_info):
@@ -826,27 +826,27 @@ class SmartCabinetApp:
         self.update_summary()
         open_door = f"\n{OPEN_DOOR_TO_SAVE}." if self.session.waiting_for_door else ""
         if action == ACTION_BORROW:
-            self._show_banner(f"✅ Mượn thành công: {item.get('name', 'N/A')}{open_door}", RETURN_BTN_BG, 2200)
+            self._show_banner(f"✅ Borrowed: {item.get('name', 'N/A')}{open_door}", RETURN_BTN_BG, 2200)
         else:
-            self._show_banner(f"✅ Trả thành công: {item.get('name', 'N/A')}\n"
-                              f"Hãy đặt thiết bị{_where_to_put(item)}.{open_door}",
+            self._show_banner(f"✅ Returned: {item.get('name', 'N/A')}\n"
+                              f"Please put the device{_where_to_put(item)}.{open_door}",
                               RETURN_BTN_BG, 2500)
         self._banner_reminds_door = bool(open_door)   # hết banner thì ô NOTICE vẫn nhắc tới khi cửa mở
 
     def _show_scan_rejected(self, decision, uhf_id):
         if decision.reason == "unknown_tag":
-            self._show_banner(f"⚠️ Không tìm thấy thiết bị trong {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
+            self._show_banner(f"⚠️ Device not found in {self.selected_cabinet}\nTag: {uhf_id}", EXIT_BG, 2500)
         elif decision.reason == "repeat_read":
             print(f"[UHF] Bỏ qua đọc lặp {uhf_id} (vừa quẹt xong)")
         elif decision.reason == "already_scanned":
             name = (decision.device or {}).get("name", "N/A")
-            self._show_banner(f"⚠️ [{name}] đã ghi {ACTION_LABEL[decision.action]} trong Phiên này.\n"
-                              f"Muốn đổi lại: đóng cửa, chờ hết đếm ngược rồi Quẹt thẻ mở Phiên mới.",
+            self._show_banner(f"⚠️ [{name}] is already recorded as {ACTION_LABEL[decision.action]} in this session.\n"
+                              f"To change it: close the door, wait for the countdown, then swipe your card.",
                               NOTICE_TITLE_FG, 3500)
         elif decision.reason == "return_after_close":
             name = (decision.device or {}).get("name", "N/A")
-            self._show_banner(f"⚠️ [{name}] đang được mượn - tủ đã khóa, không TRẢ được lúc này.\n"
-                              f"Muốn trả, hãy Quẹt thẻ mở Phiên mới.", NOTICE_TITLE_FG, 3500)
+            self._show_banner(f"⚠️ [{name}] is borrowed - the cabinet is locked, it cannot be RETURNED now.\n"
+                              f"To return it, swipe your card to start a new session.", NOTICE_TITLE_FG, 3500)
 
     # ================================================================ gửi dòng lịch sử (outbox)
     def _flush_outbox(self):
@@ -877,7 +877,7 @@ class SmartCabinetApp:
 
     def _on_outbox_flushed(self, result):
         if result.dropped:
-            self._show_banner(f"⚠️ Server từ chối {len(result.dropped)} dòng lịch sử.\nĐã ghi log, vui lòng báo PIC.",
+            self._show_banner(f"⚠️ The server rejected {len(result.dropped)} history row(s).\nLogged, please inform the PIC.",
                               WARN_BG, 4500)
         if result.sent or result.dropped:
             self.refresh_api_data(reset_state=False)
@@ -958,9 +958,9 @@ class SmartCabinetApp:
 
         if self.api_error_msg and not in_session:
             bg = OVERDUE_ROW_BG
-            body, _ = self._notice_frame(bg, ALERT_BORDER, OVERDUE_ROW_FG, STATUS_BAD, "LỖI HỆ THỐNG")
+            body, _ = self._notice_frame(bg, ALERT_BORDER, OVERDUE_ROW_FG, STATUS_BAD, "SYSTEM ERROR")
             self._bullet(body, self.api_error_msg, bg, OVERDUE_ROW_FG, STATUS_BAD)
-            self._bullet(body, "Mở Settings → Làm mới dữ liệu để thử lại.", bg, OVERDUE_ROW_FG, STATUS_BAD,
+            self._bullet(body, "Open Settings → Refresh to try again.", bg, OVERDUE_ROW_FG, STATUS_BAD,
                          font=(FONT_FAMILY, 9))
             return
 
@@ -974,18 +974,18 @@ class SmartCabinetApp:
     def _render_door_alarm(self):
         """Cửa mở khi chưa có phiên hợp lệ: giữ nguyên cảnh báo ĐỎ cho tới khi nhận tín hiệu cửa đóng."""
         bg = PENDING_BG
-        body, _ = self._notice_frame(bg, bg, WHITE, WHITE, title="CẢNH BÁO", symbol="alarm")
-        tk.Label(body, text="Cửa tủ đang MỞ khi chưa quẹt thẻ!", font=(FONT_FAMILY, 12, "bold"),
+        body, _ = self._notice_frame(bg, bg, WHITE, WHITE, title="WARNING", symbol="alarm")
+        tk.Label(body, text="The cabinet door is OPEN without a card swipe!", font=(FONT_FAMILY, 12, "bold"),
                  bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)
-        tk.Label(body, text="Đã ghi log. Vui lòng đóng cửa tủ ngay.", font=(FONT_FAMILY, 10),
+        tk.Label(body, text="Logged. Please close the cabinet door now.", font=(FONT_FAMILY, 10),
                  bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X, pady=(4, 0))
 
     def _render_select_cabinet(self):
         bg = NOTICE_BG
         body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, NOTICE_ICON)
-        self._bullet(body, "Vui lòng chọn tủ thiết bị:", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Please select a cabinet:", bg, NOTICE_TEXT_FG, NOTICE_ICON)
         cab_row = tk.Frame(body, bg=bg)
         cab_row.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
         for cab in self.cabinets_list:
@@ -993,7 +993,7 @@ class SmartCabinetApp:
             if not cab_name:
                 continue
             tk.Button(
-                cab_row, text=f"{cab_name}\n({cab.get('TotalEquipment', 0)} thiết bị)",
+                cab_row, text=f"{cab_name}\n({cab.get('TotalEquipment', 0)} devices)",
                 font=(FONT_FAMILY, 10, "bold"), bg=CABINET_BTN_BG, fg=WHITE, bd=0,
                 activebackground="#4338ca", activeforeground=WHITE, relief=tk.FLAT, cursor="hand2",
                 command=lambda name=cab_name: self.on_select_cabinet(name)
@@ -1003,15 +1003,15 @@ class SmartCabinetApp:
         bg = NOTICE_BG
         body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, NOTICE_ICON)
         if self.verifying_card:
-            self._bullet(body, "Đang xác thực thẻ nhân viên...", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+            self._bullet(body, "Verifying employee card...", bg, NOTICE_TEXT_FG, NOTICE_ICON)
             return
         if self._last_phien_errors:
             who, errors = self._last_phien_errors
-            self._bullet(body, f"Phiên trước ({who}): {', '.join(errors)}", bg, OVERDUE_ROW_FG, STATUS_BAD)
-        self._bullet(body, "Quẹt thẻ nhân viên để mở tủ.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
-        self._bullet(body, "Quẹt thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ.", bg,
+            self._bullet(body, f"Previous session ({who}): {', '.join(errors)}", bg, OVERDUE_ROW_FG, STATUS_BAD)
+        self._bullet(body, "Swipe your employee card to open the cabinet.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Scan a device: available = BORROW, borrowed = RETURN.", bg,
                      NOTICE_TEXT_FG, NOTICE_ICON)
-        self._bullet(body, "Đóng cửa tủ khi xong.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
+        self._bullet(body, "Close the cabinet door when done.", bg, NOTICE_TEXT_FG, NOTICE_ICON)
 
     def _render_door_open(self):
         if self.session.countdown_remaining is not None:
@@ -1027,33 +1027,34 @@ class SmartCabinetApp:
 
         tk.Label(
             body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')} ({user.get('dept', 'N/A')})"
-                       f"  •  Đang mượn: {self.user_borrowed_count}",
+                       f"  •  Borrowed: {self.user_borrowed_count}",
             font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w"
         ).pack(fill=tk.X, pady=(0, 2))
 
         if self.session.waiting_for_door:
-            self._bullet(body, f"Đã quẹt thiết bị nhưng cửa chưa mở. {OPEN_DOOR_TO_SAVE}, nếu không sẽ không được ghi.",
+            self._bullet(body, f"Door not opened yet: {OPEN_DOOR_TO_SAVE}, or nothing is saved.",
                          bg, OVERDUE_ROW_FG, STATUS_BAD)
-        instruction = "Quẹt từng thiết bị: đang sẵn sàng là MƯỢN, đang mượn là TRẢ (trả xong đặt vào ô của nó)."
+        instruction = "Scan: available = BORROW, borrowed = RETURN (put it back in its slot)."
         self.lbl_door_instruction = self._bullet(body, instruction, bg, text_fg, dot)
-        self._bullet(body, "Xong thì đóng cửa tủ: Phiên kết thúc khi hết đếm ngược.", bg, text_fg, dot)
+        if not self.session.waiting_for_door:   # thiếu chỗ: đang nhắc mở cửa thì bỏ dòng nhắc đóng cửa
+            self._bullet(body, "Close the door when done.", bg, text_fg, dot)
 
     def _render_countdown(self):
         """Cửa đã đóng, tủ đã khóa: Phiên còn đếm ngược, chỉ Mượn được."""
         bg, text_fg, dot = NOTICE_BG, NOTICE_TEXT_FG, NOTICE_ICON
         user = self.current_user or {}
         body, _ = self._notice_frame(bg, NOTICE_BORDER, NOTICE_HEAD_FG, dot)
-        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Tủ đã khóa",
+        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Cabinet locked",
                  font=(FONT_FAMILY, 9, "bold"), bg=bg, fg=ACCENT_BLUE, anchor="w").pack(fill=tk.X, pady=(0, 2))
         self.lbl_countdown = tk.Label(body, text="", font=(FONT_FAMILY, 14, "bold"), bg=bg, fg=NOTICE_HEAD_FG,
                                       anchor="w")
         self.lbl_countdown.pack(fill=tk.X)
         self._update_countdown_label()
         if self.session.door_not_closed:
-            self._bullet(body, f"Phiên bị lỗi: cửa mở quá {_door_limit_minutes()} phút.", bg, OVERDUE_ROW_FG,
+            self._bullet(body, f"Session error: door open longer than {_door_limit_minutes()} min.", bg, OVERDUE_ROW_FG,
                          STATUS_BAD)
-        self._bullet(body, "Còn MƯỢN thêm được: quẹt thiết bị đang sẵn sàng.", bg, text_fg, dot)
-        self._bullet(body, "Muốn TRẢ, hãy Quẹt thẻ mở Phiên mới.", bg, text_fg, dot)
+        self._bullet(body, "You can still BORROW devices.", bg, text_fg, dot)
+        self._bullet(body, "To RETURN, swipe your card again.", bg, text_fg, dot)
         self.lbl_door_instruction = None
 
     def _update_countdown_label(self):
@@ -1061,18 +1062,18 @@ class SmartCabinetApp:
         lbl = self.lbl_countdown
         if remaining is None or lbl is None or not lbl.winfo_exists():
             return
-        lbl.config(text=f"⏳ Phiên kết thúc sau {remaining // 60}:{remaining % 60:02d}")
+        lbl.config(text=f"⏳ Session ends in {remaining // 60}:{remaining % 60:02d}")
 
     def _render_door_not_closed(self):
         """Cửa mở quá mốc trong Phiên: cảnh báo đỏ giữ tới khi Phiên kết thúc (Phiên vẫn thao tác được)."""
         bg = PENDING_BG
         user = self.current_user or {}
         body, _ = self._notice_frame(bg, bg, WHITE, WHITE, title="Door not closed", symbol="alarm")
-        tk.Label(body, text=f"Cửa tủ mở quá {_door_limit_minutes()} phút! Vui lòng đóng cửa ngay.",
+        tk.Label(body, text=f"Cabinet door open longer than {_door_limit_minutes()} min! Please close it now.",
                  font=(FONT_FAMILY, 12, "bold"), bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X)
-        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  Vẫn mượn / trả được, "
-                            f"lỗi đã được ghi.", font=(FONT_FAMILY, 9), bg=bg, fg=WHITE, anchor="w", justify="left",
+        tk.Label(body, text=f"{user.get('code', 'N/A')} - {user.get('name', 'N/A')}  •  You can still borrow / return, "
+                            f"the error has been logged.", font=(FONT_FAMILY, 9), bg=bg, fg=WHITE, anchor="w", justify="left",
                  wraplength=RIGHT_PANEL_WIDTH - 40).pack(fill=tk.X, pady=(4, 0))
         self.lbl_door_instruction = None
 
@@ -1179,7 +1180,7 @@ class SmartCabinetApp:
         if self._door_open_too_long():
             # Mở quá lâu: icon nhấp nháy, chữ đổi qua lại "Đang mở" (cam) / "Mở quá lâu" (đỏ)
             self.header.itemconfig("door_icon", state="normal" if self._blink_on else "hidden")
-            self.header.itemconfig("door_text", text="Đang mở" if self._blink_on else "Mở quá lâu",
+            self.header.itemconfig("door_text", text="Open" if self._blink_on else "Open too long",
                                    fill="#fb923c" if self._blink_on else "#f87171")
         self.root.after(BLINK_MS, self._blink_loop)
 
@@ -1236,7 +1237,7 @@ class SmartCabinetApp:
         """
         if self.api_error_msg or not self.items_data:
             self._clear_grid()
-            msg = self.api_error_msg or self.api_warning_msg or "Tủ chưa có thiết bị"
+            msg = self.api_error_msg or self.api_warning_msg or "The cabinet has no devices"
             color = BORROW_FG if self.api_error_msg else NOTICE_TITLE_FG
             tk.Label(self.left_panel, text=f"⚠ {msg}", font=FONT_HEADER,
                      fg=color, bg=CARD_BG, wraplength=450).pack(expand=True)
@@ -1476,7 +1477,7 @@ class SmartCabinetApp:
             w.destroy()
         rows = self._lending_rows()
         if not rows:
-            tk.Label(self._list_body, text="Không có thiết bị nào đang được mượn.", font=(FONT_FAMILY, 9),
+            tk.Label(self._list_body, text="No devices are currently borrowed.", font=(FONT_FAMILY, 9),
                      bg=CARD_BG, fg=TEXT_LIGHT).pack(pady=14)
             return
 
@@ -1489,7 +1490,7 @@ class SmartCabinetApp:
             if not r["overdue"]:
                 tk.Frame(self._list_body, bg=DIVIDER, height=1).pack(fill=tk.X, after=row)
         if len(rows) > BORROW_LIST_ROWS:
-            more = tk.Label(self._list_body, text=f"+ {len(rows) - BORROW_LIST_ROWS} thiết bị khác — bấm View All",
+            more = tk.Label(self._list_body, text=f"+ {len(rows) - BORROW_LIST_ROWS} more devices — tap View All",
                             font=(FONT_FAMILY, 8, "italic"), bg=CARD_BG, fg=ACCENT_BLUE, cursor="hand2")
             more.pack(anchor="w", padx=6, pady=(3, 0))
             more.bind("<Button-1>", lambda e: self.show_all_borrowings())
@@ -1503,7 +1504,7 @@ class SmartCabinetApp:
         head = tk.Frame(frame, bg=CARD_BG)
         head.pack(fill=tk.X, padx=14, pady=(10, 6))
         tk.Label(head, text=title, font=FONT_CARD_TITLE, bg=CARD_BG, fg=PRIMARY_BLUE).pack(side=tk.LEFT)
-        tk.Button(head, text="✕  ĐÓNG", font=FONT_BOLD, bg=CANCEL_BTN_BG, fg=WHITE, bd=0, relief=tk.FLAT,
+        tk.Button(head, text="✕  CLOSE", font=FONT_BOLD, bg=CANCEL_BTN_BG, fg=WHITE, bd=0, relief=tk.FLAT,
                   activebackground=TEXT_LIGHT, activeforeground=WHITE, padx=10, pady=4, cursor="hand2",
                   command=self._close_overlay).pack(side=tk.RIGHT)
         body = tk.Frame(frame, bg=CARD_BG)
@@ -1556,16 +1557,16 @@ class SmartCabinetApp:
         btns.pack(fill=tk.X, side=tk.BOTTOM, pady=(8, 0))
         btn_style = dict(font=FONT_BOLD, fg=WHITE, bd=0, relief=tk.FLAT, padx=10, pady=8, cursor="hand2",
                          activeforeground=WHITE)
-        self.btn_refresh = tk.Button(btns, text="↻ LÀM MỚI", bg=REFRESH_BG, activebackground=ACCENT_BLUE,
+        self.btn_refresh = tk.Button(btns, text="↻ REFRESH", bg=REFRESH_BG, activebackground=ACCENT_BLUE,
                                      command=self._on_refresh_clicked, **btn_style)
         self.btn_refresh.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
         self._sync_refresh_btn()
         if len([c for c in self.cabinets_list if c.get("Cabinet")]) > 1 \
                 and not self.session.in_session:
-            tk.Button(btns, text="ĐỔI TỦ", bg=CABINET_BTN_BG, activebackground="#4338ca",
+            tk.Button(btns, text="CHANGE CABINET", bg=CABINET_BTN_BG, activebackground="#4338ca",
                       command=self._on_change_cabinet, **btn_style).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
         if SHOW_EXIT_BUTTON or DEBUG_MODE:
-            tk.Button(btns, text="✖ THOÁT", bg=EXIT_BG, activebackground=BORROW_FG,
+            tk.Button(btns, text="✖ EXIT", bg=EXIT_BG, activebackground=BORROW_FG,
                       command=self.exit_app, **btn_style).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
     def _on_change_cabinet(self):
@@ -1584,16 +1585,16 @@ class SmartCabinetApp:
         def ok(flag, on="Online", off="Offline"):
             return (STATUS_OK, on) if flag else (STATUS_BAD, off)
 
-        door = {None: (TEXT_LIGHT, "Chưa rõ"), True: (STATUS_WARN, "Đang mở"), False: (STATUS_OK, "Đã đóng")}
+        door = {None: (TEXT_LIGHT, "Unknown"), True: (STATUS_WARN, "Open"), False: (STATUS_OK, "Closed")}
         user = self.current_user or {}
         rows = (
-            ("Đầu đọc UHF RFID", *ok(self.rfid_connected)),
-            ("Đầu đọc thẻ (Wiegand)", *ok(self.wiegand_connected)),
+            ("UHF RFID reader", *ok(self.rfid_connected)),
+            ("Card reader (Wiegand)", *ok(self.wiegand_connected)),
             ("Arduino Mega", *ok(self.arduino_connected)),
-            ("Cửa tủ", *door[self.door_open]),
+            ("Cabinet door", *door[self.door_open]),
             ("Server API", *ok(self.api_connected, "Connected", "Disconnected")),
-            ("Tủ đang chọn", ACCENT_BLUE, self.selected_cabinet),
-            ("Phiên hiện tại", ACCENT_BLUE, f"{user.get('code')} - {user.get('name')}" if user else "Không có"),
+            ("Selected cabinet", ACCENT_BLUE, self.selected_cabinet),
+            ("Current session", ACCENT_BLUE, f"{user.get('code')} - {user.get('name')}" if user else "None"),
         )
         for label, color, value in rows:
             row = tk.Frame(frame, bg=CARD_BG)
@@ -1607,9 +1608,9 @@ class SmartCabinetApp:
     def _sync_refresh_btn(self):
         if self.btn_refresh is not None and self.btn_refresh.winfo_exists():
             if self.loading:
-                self.btn_refresh.config(text="↻ ĐANG TẢI...", state=tk.DISABLED)
+                self.btn_refresh.config(text="↻ LOADING...", state=tk.DISABLED)
             else:
-                self.btn_refresh.config(text="↻ LÀM MỚI", state=tk.NORMAL)
+                self.btn_refresh.config(text="↻ REFRESH", state=tk.NORMAL)
 
     # ================================================================ header / footer
     def create_header(self):
@@ -1656,7 +1657,7 @@ class SmartCabinetApp:
         # Ô trạng thái cửa tủ (luôn hiện)
         dr_x = st_x - 14 - 124
         self._door_icon_pos = (dr_x + 14, mid)
-        c.create_text(dr_x + 34, mid - 9, text="Cửa tủ", anchor="w", font=(FONT_FAMILY, 8),
+        c.create_text(dr_x + 34, mid - 9, text="Cabinet door", anchor="w", font=(FONT_FAMILY, 8),
                       fill=HEADER_FG_MUTED, tags="door_cap")
         c.create_text(dr_x + 34, mid + 9, text="", anchor="w", font=(FONT_FAMILY, 11, "bold"),
                       fill=HEADER_FG, tags="door_text")
@@ -1692,10 +1693,10 @@ class SmartCabinetApp:
     def _door_view(self):
         """(chữ, màu, có mở không) của ô Cửa tủ trên header."""
         if self.door_open is None:
-            return "Chưa rõ", "#cbd5e1", False
+            return "Unknown", "#cbd5e1", False
         if self.door_open:
-            return "Đang mở", "#fb923c", True
-        return "Đã đóng", "#4ade80", False
+            return "Open", "#fb923c", True
+        return "Closed", "#4ade80", False
 
     def _door_open_too_long(self):
         return bool(self.door_open and self._door_opened_at is not None
