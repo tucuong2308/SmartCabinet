@@ -671,7 +671,12 @@ class SmartCabinetApp:
         self.verifying_card = False
         if not is_valid:
             storage.audit("AUTH_DENIED", card=card_code, reason=result)
-            self._show_banner(f"⚠️ ACCESS DENIED\nCard: {card_code} - {result}", EXIT_BG, 3000)
+            if result == api_service.CARD_NOT_REGISTERED:
+                # Hiện Code_Solenoid của thẻ đủ lâu để ghi lại và nhờ PIC đăng ký
+                self._show_banner(f"⚠️ CARD NOT REGISTERED\nCode_Solenoid: {card_code}\n"
+                                  f"Please ask the PIC to register this card.", EXIT_BG, CARD_NOT_REGISTERED_MS)
+            else:
+                self._show_banner(f"⚠️ ACCESS DENIED\nCard: {card_code} - {result}", EXIT_BG, 3000)
             return
         self._remember_employee_name(result.get("code"), result.get("name"))
         if self.session.door_is_open:

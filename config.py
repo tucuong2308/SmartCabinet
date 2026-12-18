@@ -17,6 +17,7 @@ SHOW_EXIT_BUTTON = True       # Nút EXIT trên header (kiosk thật nên để 
 
 # --- CẤU HÌNH THỜI GIAN PHIÊN (ms) ---
 SESSION_TIMEOUT_MS = 30000    # Tự đóng phiên sau 30 giây không thao tác
+CARD_NOT_REGISTERED_MS = 10000   # Quẹt thẻ chưa đăng ký: hiện Code_Solenoid của thẻ trong N ms
 PENDING_REMIND_MS = 10000     # Chu kỳ nhắc đóng cửa
 # Sau khi gửi OPEN mà cửa không được mở trong khoảng này -> tự kết thúc phiên để quét thẻ lại được
 # (Arduino tự khóa lại sau 30 s, UNLOCK_TIMEOUT_MS trong firmware; giá trị này là lưới an toàn phía Pi)

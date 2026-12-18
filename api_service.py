@@ -17,6 +17,8 @@ import outbox
 from cabinet_layout import place_devices
 
 CONN_ERROR_MSG = "Cannot connect to the API server!\nPlease check the LAN."
+# verify_employee: thẻ chưa đăng ký (server không có nhân viên với Code_Solenoid này) -> GUI hiện mã thẻ
+CARD_NOT_REGISTERED = "Card not registered"
 
 
 # =================================================================== tiện ích
@@ -172,16 +174,16 @@ def verify_employee(card_code):
     if res is None:
         return False, "Cannot connect to the server!"
     if res.status_code == 404:
-        return False, "Employee not found!"
+        return False, CARD_NOT_REGISTERED
     if res.status_code != 200:
         return False, f"Server response error: {_error_text(res)}"
 
     body = _json(res)
     if not isinstance(body, dict) or body.get("result") != "OK":
-        return False, "Card code not found in the system!"
+        return False, CARD_NOT_REGISTERED
     users = _extract_list(body)
     if not users:
-        return False, "Card code not found in the system!"
+        return False, CARD_NOT_REGISTERED
     u = users[0]
 
     return True, {

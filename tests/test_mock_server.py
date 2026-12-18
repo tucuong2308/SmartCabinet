@@ -125,6 +125,7 @@ def test_app_api_service_talks_to_mock(api, monkeypatch):
 
     ok, user = api_service.verify_employee("22001")
     assert ok and user["code"] == "136392"
+    assert api_service.verify_employee("99999") == (False, api_service.CARD_NOT_REGISTERED)   # thẻ chưa đăng ký
     items, lending, err, _ = api_service.fetch_cabinet_data(CAB)
     assert not err and len(items) == 34 and lending == []
     cells = {i["id"]: i["cell"] for i in items}
