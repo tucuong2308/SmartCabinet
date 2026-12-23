@@ -1,4 +1,4 @@
-"""Chọn icon thiết bị: theo tên thiết bị trước, Category chỉ dùng khi tên không khớp loại nào."""
+"""Chọn icon thiết bị: chỉ theo tên thiết bị; không đoán theo Category (nhóm của tầng)."""
 import ui_icons
 
 
@@ -14,9 +14,5 @@ def test_socket_on_the_probe_layer_gets_the_socket_icon():
     assert ui_icons.device_kind(_item("Socket (No 4)", "Passive Probe")) == "socket"
 
 
-def test_name_with_no_known_kind_falls_back_to_the_category():
-    assert ui_icons.device_kind(_item("Thing 7", "Headset")) == "headset"
-
-
-def test_nothing_known_gives_the_box_icon():
-    assert ui_icons.device_kind(_item("Thing 7", "")) == "box"
+def test_name_with_no_known_kind_gets_no_icon_even_if_the_category_has_one():
+    assert ui_icons.device_kind(_item("Thing 7", "Headset")) is None

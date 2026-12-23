@@ -22,18 +22,17 @@ KIND_TITLES["box"] = "Equipment"
 
 def device_kind(item):
     """
-    Đoán loại thiết bị để chọn icon: theo tên / mã của thiết bị trước; tên không khớp loại nào mới xét Category.
-    (Category thường là nhóm của cả tầng, VD "Laptop & Others": xét chung với tên thì Speaker bị ra icon laptop.)
+    Loại thiết bị để chọn icon, chỉ đoán theo tên / mã của thiết bị; không khớp loại nào -> None (ô không có icon).
+    Không xét Category: đó thường là nhóm của cả tầng (VD "Laptop & Others"), không phải loại của thiết bị.
     """
     raw = item.get("raw_data") or {}
-    names = (item.get("name"), item.get("vn_name"), raw.get("NameOf_Equipment"), raw.get("VietNamese_Name"),
-             raw.get("equipmentName"), raw.get("equipmentName_EN"), raw.get("equipmentName_VI"))
-    for fields in (names, (raw.get("Category"), raw.get("Category1"))):
-        text = " ".join(str(v or "") for v in fields).lower()
-        for kind, keywords, _ in DEVICE_KINDS:
-            if any(k in text for k in keywords):
-                return kind
-    return "box"
+    text = " ".join(str(v or "") for v in (
+        item.get("name"), item.get("vn_name"), raw.get("NameOf_Equipment"), raw.get("VietNamese_Name"),
+        raw.get("equipmentName"), raw.get("equipmentName_EN"), raw.get("equipmentName_VI"))).lower()
+    for kind, keywords, _ in DEVICE_KINDS:
+        if any(k in text for k in keywords):
+            return kind
+    return None
 
 
 def rrect(c, x1, y1, x2, y2, r, **kw):

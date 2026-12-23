@@ -1136,10 +1136,13 @@ class SmartCabinetApp:
         label = card.get("label") or card["data"].get("name", "N/A")
         if h > w * 1.15:
             # Ô đứng: icon trên, tên xuống dòng căn giữa bên dưới
-            isz = max(14, min(w - 24, h * 0.3, 64))   # icon to theo kích thước ô
-            iy = 14 + isz / 2
-            ui_icons.draw_device(cv, card["kind"], w / 2, iy, isz, fg, fill)
-            top = iy + isz / 2 + 4
+            if card["kind"]:
+                isz = max(14, min(w - 24, h * 0.3, 64))   # icon to theo kích thước ô
+                iy = 14 + isz / 2
+                ui_icons.draw_device(cv, card["kind"], w / 2, iy, isz, fg, fill)
+                top = iy + isz / 2 + 4
+            else:
+                top = 14                                  # chưa biết loại: không icon, tên chiếm cả ô
             lines, font = self._wrap_label(label, w - 8, h - top - 6)
             lh = font.metrics("linespace")
             y = top + (h - top - 6 - lh * len(lines)) / 2 + lh / 2
@@ -1149,10 +1152,12 @@ class SmartCabinetApp:
             return
 
         compact = h < 36
-        isz = max(12, min(h - (12 if compact else 18), w * 0.2, 48))   # icon to theo kích thước ô
-        ix = 6 + num_w + isz / 2
-        ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
-        tx = ix + isz / 2 + 5
+        tx = 6 + num_w + 4                      # chưa biết loại: không icon
+        if card["kind"]:
+            isz = max(12, min(h - (12 if compact else 18), w * 0.2, 48))   # icon to theo kích thước ô
+            ix = 6 + num_w + isz / 2
+            ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
+            tx = ix + isz / 2 + 5
         # Tên xuống dòng trong phần còn lại của ô, căn giữa theo chiều dọc
         lines, font = self._wrap_label(label, w - tx - 6, h - 6)
         lh = font.metrics("linespace")
@@ -1246,7 +1251,7 @@ class SmartCabinetApp:
     def _layer_info(items, layer_no=None):
         """(loại thiết bị chủ đạo -> icon, tên nhóm) của 1 tầng. VD ('headset', 'Headset'), ('laptop', 'Laptop & Others').
         Tên nhóm đặt cứng được bằng LAYER_TITLES[số tầng]."""
-        kinds = [ui_icons.device_kind(it) for it in items]
+        kinds = [ui_icons.device_kind(it) or "box" for it in items]   # icon của ô tầng: chưa biết loại -> hộp
         if not kinds:
             return "box", LAYER_TITLES.get(layer_no, ui_icons.KIND_TITLES["box"])
         kind, n = Counter(kinds).most_common(1)[0]   # hòa -> loại xuất hiện trước
