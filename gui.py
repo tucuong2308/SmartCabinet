@@ -38,7 +38,7 @@ FOOTER_HEIGHT = 22
 OVERLAY_TIMEOUT_MS = 60000     # cửa sổ Settings / View All tự đóng sau 60 s (kiosk)
 # Cột bảng "Current Borrowing List": (tên, rộng px, căn lề)
 # Bảng chỉ để mọi người biết AI đang mượn GÌ (không có cột Status) -> dành chỗ cho tên người mượn
-LIST_COLUMNS = (("#", 14, "center"), ("Device", 70, "w"), ("Employee", 116, "w"), ("Dept", 32, "w"),
+LIST_COLUMNS = (("#", 14, "center"), ("Device", 102, "w"), ("Employee", 116, "w"),
                 ("Borrowed", 64, "w"), ("Due Time", 64, "w"))
 TIME_COLUMNS = ("Borrowed", "Due Time")
 # Trường hạn trả có thể có trong bản ghi mượn (server mới)
@@ -798,7 +798,13 @@ class SmartCabinetApp:
             storage.audit("DOOR_CLOSED_COUNTDOWN", cabinet=self.selected_cabinet,
                           user=(self.current_user or {}).get("code"))
             self._cancel_session_timer()
+            # Gửi ngay các dòng đã có (không chờ hết đếm ngược); lượt Mượn lúc đếm ngược gửi khi Phiên kết thúc
+            rows = [dict(r, cabinet=self.selected_cabinet) for r in self.session.take_rows_to_send()]
+            if rows:
+                self.outbox.add(rows)     # lưu file outbox trước, rồi mới lưu Phiên (đã đánh dấu đã gửi)
             self._persist_pending()
+            if rows:
+                self._flush_outbox()
             self._repaint_all_cards()    # cửa đóng: tắt Ô vàng ngay, không chờ hết đếm ngược
             self.render_action_panel()
         # "ignored": "CLOSED" khi cửa chưa từng mở trong phiên = báo lại trạng thái/nhiễu
@@ -1423,7 +1429,6 @@ class SmartCabinetApp:
                 "control_no": control_no,
                 "device": short_names.get(control_no.strip().upper(), control_no),   # 'ENG-00060' -> 'Headset 2'
                 "employee": _employee_name(rec, self._employee_names),
-                "dept": str(rec.get("LENDING_requestDept") or "N/A"),
                 "borrow": borrow,
                 "borrow_text": _fmt_dt(borrow) or _fmt_time(rec.get("LENDING_requestDate")) or "-",
                 "due_text": _fmt_dt(due) or "-",
@@ -1489,7 +1494,7 @@ class SmartCabinetApp:
         font = self._table_font
         for idx, r in enumerate(rows[:BORROW_LIST_ROWS], start=1):
             bg = OVERDUE_ROW_BG if r["overdue"] else CARD_BG
-            values = (idx, r["device"], r["employee"], r["dept"], r["borrow_text"], r["due_text"])
+            values = (idx, r["device"], r["employee"], r["borrow_text"], r["due_text"])
             row = self._table_row(self._list_body, values, bg=bg, font=font,
                                   fg=OVERDUE_ROW_FG if r["overdue"] else TEXT_MAIN)
             if not r["overdue"]:
@@ -1542,13 +1547,13 @@ class SmartCabinetApp:
         tree.configure(yscrollcommand=scroll.set)
         for name, width, anchor in LIST_COLUMNS:
             tree.heading(name, text=name)
-            tree.column(name, width={"#": 40, "Device": 220, "Employee": 260, "Dept": 80}.get(name, 130),
+            tree.column(name, width={"#": 40, "Device": 220, "Employee": 260}.get(name, 130),
                         anchor="center" if anchor == "center" else "w")
         tree.tag_configure("overdue", background=OVERDUE_ROW_BG, foreground=OVERDUE_ROW_FG)
         for idx, r in enumerate(self._lending_rows(), start=1):
             tree.insert("", tk.END, tags=("overdue",) if r["overdue"] else (), values=(
                 idx, r["device"] if r["device"] == r["control_no"] else f"{r['device']} ({r['control_no']})",
-                r["employee"], r["dept"], r["borrow_text"], r["due_text"]))
+                r["employee"], r["borrow_text"], r["due_text"]))
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 

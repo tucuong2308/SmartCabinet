@@ -102,8 +102,11 @@ class Cabinet:
         return result
 
     def close_door(self):
-        """Đóng cửa: tủ khóa, Phiên còn 1 phút đếm ngược."""
-        return self.logic.door_changed(False)
+        """Đóng cửa: tủ khóa, Phiên còn 1 phút đếm ngược. Như gui.py: dòng đã có được gửi ngay lúc này."""
+        decision = self.logic.door_changed(False)
+        if decision == "countdown":
+            self._send(self.logic.take_rows_to_send())
+        return decision
 
     def close(self):
         """Đóng cửa rồi chờ hết đếm ngược: Phiên kết thúc, dòng lịch sử lên server."""
@@ -115,11 +118,14 @@ class Cabinet:
     def _end(self, reason):
         ended = self.logic.end(reason)
         self.ended.append(ended)
-        self.outbox.add([dict(r, cabinet=CAB) for r in ended["rows"]])
+        self._send(ended["rows"])
+        return ended
+
+    def _send(self, rows):
+        self.outbox.add([dict(r, cabinet=CAB) for r in rows])
         result = self.outbox.flush(lambda r: api_service.send_history_row(r, VERIFIER)[0])
         assert result.kept == 0 and not result.dropped, result
         self.reload()
-        return ended
 
 
 @pytest.fixture
@@ -403,17 +409,18 @@ def test_scans_are_dropped_when_the_lock_closes_without_the_door_opening(cab):
 
 
 # =========================================================================== đếm ngược 1 phút sau khi đóng cửa
-def test_closing_the_door_keeps_the_Phiên_for_1_minute_then_saves(cab):
+def test_closing_the_door_saves_the_rows_at_once_and_keeps_the_Phiên_for_1_minute(cab):
     cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
     assert cab.close_door() == "countdown"
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]   # lên server ngay khi cửa đóng
+    assert cab.equipment("RFID0001")["Using_Status"] == "Lending"
     assert cab.logic.in_session and cab.logic.countdown_remaining == 60
     cab.wait(59)
     assert cab.logic.in_session and cab.logic.countdown_remaining == 1
-    assert cab.history() == []                       # chưa gửi gì trong lúc đếm ngược
     cab.wait(1)
     assert not cab.logic.in_session
-    assert cab.ended[-1]["reason"] == "countdown_over"
-    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+    assert cab.ended[-1]["reason"] == "countdown_over" and cab.ended[-1]["rows"] == []
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]   # không gửi lại
 
 
 def test_borrowing_during_the_countdown_is_recorded(cab):
@@ -422,8 +429,26 @@ def test_borrowing_during_the_countdown_is_recorded(cab):
     cab.wait(20)
     decision = cab.scan("RFID0002")
     assert decision.accepted and decision.action == "BORROW"
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]   # lượt Mượn lúc đếm ngược: gửi khi Phiên kết thúc
     cab.wait(60)
     assert rows(cab) == [("borrow", "RFID0001", CODE_A, ""), ("borrow", "RFID0002", CODE_A, "")]
+
+
+def test_a_device_saved_at_door_close_cannot_be_scanned_again_in_the_countdown(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001"); cab.close_door()
+    decision = cab.scan("RFID0001")
+    assert not decision.accepted and decision.reason == "already_scanned"
+    cab.wait(60)
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, "")]
+
+
+def test_the_5_minute_error_is_on_rows_saved_at_door_close(cab):
+    cab.swipe(CARD_A); cab.door_open(); cab.scan("RFID0001")
+    cab.wait(301)
+    cab.close_door()
+    assert rows(cab) == [("borrow", "RFID0001", CODE_A, DNC)]
+    cab.wait(60)
+    assert cab.ended[-1]["errors"] == [DNC] and rows(cab) == [("borrow", "RFID0001", CODE_A, DNC)]
 
 
 def test_returning_during_the_countdown_is_refused(cab):

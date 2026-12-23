@@ -103,7 +103,7 @@ class SessionLogic:
         self._reset_phien(user=None)
 
     def _reset_phien(self, user, opened_at=None, rows=(), door_opened=False, door_not_closed=False,
-                     counting_down=False, door_closed=False):
+                     counting_down=False, door_closed=False, sent=0):
         """Trạng thái riêng của một Phiên (user=None: không có Phiên)."""
         self._user = dict(user) if user else None
         # Mốc 5 phút (clock); chỉ có khi cửa đang mở. Phiên khôi phục sau khi khởi động lại: tính lại 5 phút.
@@ -118,6 +118,7 @@ class SessionLogic:
         self._door_ng_at = self._clock() if door_not_closed else None   # lúc Phiên bị Door not closed
         self._opened_at = opened_at     # giờ mở tủ (wall clock)
         self._rows = [dict(r) for r in rows]   # dòng mượn / trả của Phiên, theo thứ tự quẹt
+        self._sent = max(0, min(int(sent or 0), len(self._rows)))   # số dòng đầu đã gửi lúc cửa đóng
         self._door_opened = door_opened  # cửa đã thực sự mở trong Phiên này chưa
         # cửa đã đóng (sau khi mở) trong Phiên này chưa: từ lúc đó hết Ô vàng, kể cả khi cửa mở lại
         self._door_closed = bool(user) and (door_closed or counting_down)
@@ -251,19 +252,37 @@ class SessionLogic:
         Cửa chưa từng mở trong Phiên (VD "door_not_opened", hoặc có người Quẹt thẻ trước khi mở) -> không ghi gì.
         """
         writes_rows = self.in_session and self._door_opened   # tủ chưa từng mở: không ghi gì
-        rows = self.rows if writes_rows else []
+        rows = self._rows_with_ng(self._rows) if writes_rows else []
         if writes_rows and not rows:
-            rows = [{"kind": ROW_OPEN, "tag": None, "control_no": None, "user": dict(self._user),
-                     "time": self._opened_at, "ng_name": ""}]
-        if self.in_session and self._door_ng_at_time(self._clock()):
-            for r in rows:
-                r["ng_name"] = join_ng(r["ng_name"], NG_DOOR_NOT_CLOSED)
+            rows = self._rows_with_ng([{"kind": ROW_OPEN, "tag": None, "control_no": None,
+                                        "user": dict(self._user), "time": self._opened_at, "ng_name": ""}])
         errors = [e for e in join_ng(*(r["ng_name"] for r in rows)).split(", ") if e]
-        ended = {"reason": reason, "user": self.user, "rows": rows, "errors": errors}
+        # các dòng đã gửi lúc cửa đóng (take_rows_to_send) không gửi lại; lỗi vẫn tính cho cả Phiên
+        ended = {"reason": reason, "user": self.user, "rows": rows[self._sent:], "errors": errors}
         if not writes_rows:
             self._undo_scans()
         self._reset_phien(user=None)
         return ended
+
+    def _rows_with_ng(self, rows):
+        """Bản sao các dòng, có thêm Door not closed nếu Phiên đã bị lỗi cửa tính tới lúc này."""
+        rows = [dict(r) for r in rows]
+        if self.in_session and self._door_ng_at_time(self._clock()):
+            for r in rows:
+                r["ng_name"] = join_ng(r["ng_name"], NG_DOOR_NOT_CLOSED)
+        return rows
+
+    def take_rows_to_send(self):
+        """
+        Cửa vừa đóng (door_changed -> "countdown"): các dòng chưa gửi của Phiên, để gửi ngay thay vì chờ hết
+        đếm ngược (lỗi cửa đã chốt lúc cửa đóng). Các dòng này không có trong end() nữa, nhưng vẫn tính để
+        chặn quẹt lại và để hiện trạng thái thiết bị. Lượt Mượn lúc đếm ngược được gửi khi Phiên kết thúc.
+        """
+        if not self.in_session or not self._door_opened:
+            return []
+        rows = self._rows_with_ng(self._rows[self._sent:])
+        self._sent = len(self._rows)
+        return rows
 
     def _undo_scans(self):
         """Lượt quẹt không được ghi: thiết bị trở về trạng thái trước Phiên."""
@@ -339,7 +358,8 @@ class SessionLogic:
             return None
         return {"user": dict(self._user), "opened_at": self._opened_at, "rows": self.rows,
                 "door_opened": self._door_opened, "door_not_closed": self._door_ng_at is not None,
-                "counting_down": self._countdown_deadline is not None, "door_closed": self._door_closed}
+                "counting_down": self._countdown_deadline is not None, "door_closed": self._door_closed,
+                "sent": self._sent}
 
     def restore(self, state):
         """
@@ -358,7 +378,8 @@ class SessionLogic:
                           door_not_closed=bool(state.get("door_not_closed")),
                           # cửa đang mở lúc khởi động: Phiên tiếp tục như cửa mở, không đếm ngược
                           counting_down=bool(state.get("counting_down")) and not self._door_is_open,
-                          door_closed=bool(state.get("door_closed") or state.get("counting_down")))
+                          door_closed=bool(state.get("door_closed") or state.get("counting_down")),
+                          sent=state.get("sent") if isinstance(state.get("sent"), int) else 0)
         self._before = {r["tag"]: (self._by_tag[r["tag"]]["status"], self._by_tag[r["tag"]].get("borrower"))
                         for r in self._rows if r.get("tag") in self._by_tag}
         for dev in self._by_tag.values():
