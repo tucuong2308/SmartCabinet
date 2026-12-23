@@ -62,8 +62,8 @@ def _requester(item):
 
 
 def _device_label(item):
-    """Tên ngắn trên Ô và trong danh sách đang mượn: VietNamese_Name, trống thì controlNo."""
-    return str((item.get("raw_data") or {}).get("VietNamese_Name") or "").strip() or item.get("name", "N/A")
+    """Tên thiết bị trên Ô và trong danh sách đang mượn: tên tiếng Anh (NameOf_Equipment), trống thì controlNo."""
+    return str((item.get("raw_data") or {}).get("NameOf_Equipment") or "").strip() or item.get("name", "N/A")
 
 
 def _where_to_put(item):
@@ -1135,28 +1135,71 @@ class SmartCabinetApp:
 
         label = card.get("label") or card["data"].get("name", "N/A")
         if h > w * 1.15:
-            # Ô đứng: icon trên, tên căn giữa bên dưới
-            isz = max(14, min(w - 18, 30))
-            # Tên không vừa 1 dòng -> tách 2 dòng ("Laptop" / "2")
-            lines = [label]
-            if self._cell_font.measure(label) > w - 8 and " " in label:
-                lines = label.rsplit(" ", 1)
-            iy = h / 2 - 7 * len(lines)
+            # Ô đứng: icon trên, tên xuống dòng căn giữa bên dưới
+            isz = max(14, min(w - 24, h * 0.3, 64))   # icon to theo kích thước ô
+            iy = 14 + isz / 2
             ui_icons.draw_device(cv, card["kind"], w / 2, iy, isz, fg, fill)
-            y = iy + isz / 2 + 11
+            top = iy + isz / 2 + 4
+            lines, font = self._wrap_label(label, w - 8, h - top - 6)
+            lh = font.metrics("linespace")
+            y = top + (h - top - 6 - lh * len(lines)) / 2 + lh / 2
             for line in lines:
-                f = self._cell_font if self._cell_font.measure(line) <= w - 8 else self._cell_small_font
-                cv.create_text(w / 2, y, text=self._fit_text(line, f, w - 8), font=f, fill=fg)
-                y += 14
+                cv.create_text(w / 2, y, text=line, font=font, fill=fg)
+                y += lh
             return
 
         compact = h < 36
-        isz = max(12, min(h - (12 if compact else 18), 20))
+        isz = max(12, min(h - (12 if compact else 18), w * 0.2, 48))   # icon to theo kích thước ô
         ix = 6 + num_w + isz / 2
         ui_icons.draw_device(cv, card["kind"], ix, h / 2, isz, fg, fill)
         tx = ix + isz / 2 + 5
-        cv.create_text(tx, h / 2, text=self._fit_text(label, self._cell_font, w - tx - 6), anchor="w",
-                       font=self._cell_font, fill=fg)
+        # Tên xuống dòng trong phần còn lại của ô, căn giữa theo chiều dọc
+        lines, font = self._wrap_label(label, w - tx - 6, h - 6)
+        lh = font.metrics("linespace")
+        y = (h - lh * len(lines)) / 2 + lh / 2
+        for line in lines:
+            cv.create_text(tx, y, text=line, anchor="w", font=font, fill=fg)
+            y += lh
+
+    def _wrap_label(self, text, max_w, max_h):
+        """
+        Tên thiết bị xuống dòng cho vừa khung max_w x max_h: thử chữ đậm, rồi chữ nhỏ hơn.
+        Không vừa hết thì dòng cuối kết thúc bằng "…". Trả về (các dòng, font).
+        """
+        fonts = (self._cell_font, self._cell_small_font, self._cell_sub_font)
+        for i, font in enumerate(fonts):
+            max_lines = max(1, int(max_h // font.metrics("linespace")))
+            lines = self._wrap_words(str(text), font, max_w)
+            whole_words = all(font.measure(word) <= max_w for word in str(text).split())
+            if (len(lines) <= max_lines and whole_words) or i == len(fonts) - 1:
+                break   # vừa khung và không phải cắt đôi từ nào
+        if len(lines) > max_lines:
+            lines = lines[:max_lines - 1] + [self._fit_text(" ".join(lines[max_lines - 1:]) + " …", font, max_w)]
+        return lines, font
+
+    @staticmethod
+    def _wrap_words(text, font, max_w):
+        """Ngắt dòng theo từ; từ dài hơn cả dòng thì cắt theo ký tự."""
+        lines, line = [], ""
+        for word in text.split():
+            while font.measure(word) > max_w and len(word) > 1:   # từ quá dài: cắt bớt sang dòng mới
+                k = len(word)
+                while k > 1 and font.measure(word[:k]) > max_w:
+                    k -= 1
+                if line:
+                    lines.append(line)
+                    line = ""
+                lines.append(word[:k])
+                word = word[k:]
+            candidate = f"{line} {word}".strip()
+            if font.measure(candidate) <= max_w or not line:
+                line = candidate
+            else:
+                lines.append(line)
+                line = word
+        if line:
+            lines.append(line)
+        return lines or [""]
 
     def _draw_empty_cell(self, cv, number, event):
         """Ô có trong sơ đồ nhưng DB chưa có thiết bị: viền nét đứt, có số, không tên."""
@@ -1285,7 +1328,8 @@ class SmartCabinetApp:
             if i:
                 tk.Frame(self.left_panel, bg=DIVIDER, height=1).pack(fill=tk.X, pady=3)
             row = tk.Frame(self.left_panel, bg=CARD_BG)
-            row.pack(fill=tk.X)
+            # các tầng giãn đều theo chiều cao màn hình (màn hình lớn không bị trống phía dưới)
+            row.pack(fill=tk.BOTH, expand=True)
 
             tile = tk.Frame(row, bg=LAYER_TILE_BG, width=84)
             tile.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6), pady=2)
@@ -1300,8 +1344,8 @@ class SmartCabinetApp:
             tk.Label(inner, text=subtitle, font=(FONT_FAMILY, 8), bg=LAYER_TILE_BG, fg=TEXT_LIGHT,
                      wraplength=80, justify="center").pack()
 
-            grid_f = tk.Frame(row, bg=CARD_BG, height=round(n_subrows * unit_h))
-            grid_f.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            grid_f = tk.Frame(row, bg=CARD_BG, height=round(n_subrows * unit_h))   # chiều cao tối thiểu
+            grid_f.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
             grid_f.grid_propagate(False)
             for c in range(GRID_SUBCOLS):
                 grid_f.columnconfigure(c, weight=1, uniform="subcol")
